@@ -1,4 +1,4 @@
-FROM mwader/static-ffmpeg:9.0.2-1 AS ffmpeg
+FROM mwader/static-ffmpeg:9.1 AS ffmpeg
 
 # JS runtime for yt-dlp's YouTube challenge solving (yt-dlp-ejs)
 FROM denoland/deno:bin-2.9.8 AS deno
