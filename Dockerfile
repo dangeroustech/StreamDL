@@ -1,7 +1,7 @@
 FROM mwader/static-ffmpeg:9.0.2-1 AS ffmpeg
 
 # JS runtime for yt-dlp's YouTube challenge solving (yt-dlp-ejs)
-FROM denoland/deno:bin-2.9.8 AS deno
+FROM denoland/deno:bin-2.9.9 AS deno
 
 # Builds the venv; uv stays out of the final image
 FROM python:3.14-slim-trixie AS build
