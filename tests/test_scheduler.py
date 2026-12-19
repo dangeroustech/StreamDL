@@ -159,6 +159,7 @@ async def test_vod_resolve_failure_marks_failed(make_runtime, logs, tmp_path):
     rt.resolver.vod_lists = [[VodInfo("v1", "A")]]
     rt.resolver.streams = [ResolverError("boom")]
     await scheduler(rt, VOD_CONFIG).run_round()
+    assert rt.progress.activity is None
     assert "[bob] Failed to resolve VOD v1: boom" in after_wait_line(logs)
     db = VodDB(str(tmp_path / "data" / "streamdl.db"))
     assert db.status("v1") == "failed"
@@ -264,3 +265,70 @@ async def test_recording_task_failure_is_logged_with_its_name(
     [record] = [r for r in logs.records if r.getMessage().startswith("Recording task")]
     assert record.getMessage() == "Recording task record:alice failed: kaboom"
     assert record.levelno == logging.ERROR
+
+
+BOTH_CONFIG = VOD_CONFIG.replace("    vod: true", "    live: true\n    vod: true")
+
+
+async def test_single_entry_records_live_and_downloads_vod(make_runtime, tmp_path):
+    rt = make_runtime()
+    rt.resolver.streams = [URLS]
+    rt.resolver.vod_lists = [[VodInfo("v1", "First")]]
+    sched = scheduler(rt, BOTH_CONFIG)
+    await sched.run_round()
+    await finish(sched)
+    assert rt.resolver.stream_calls == [
+        ("twitch.tv", "bob", "best"),
+        ("twitch.tv", "videos/1", "best"),
+    ]
+    assert rt.resolver.vod_calls == [("twitch.tv", "bob", 2)]
+    assert len(list((tmp_path / "out").glob("*.mp4"))) == 2
+
+
+async def test_reload_adds_vods_while_already_recording(make_runtime):
+    rt = make_runtime()
+    rt.active.add("bob")
+    rt.resolver.streams = [URLS]
+    rt.resolver.vod_lists = [[VodInfo("v1", "First")]]
+    sched = scheduler(rt, LIVE_CONFIG.replace("alice", "bob"))
+    await sched.run_round()
+    assert not rt.resolver.vod_calls
+    rt.settings.config_path.write_text(BOTH_CONFIG)
+    await sched.run_round()
+    await finish(sched)
+    assert rt.resolver.stream_calls == [("twitch.tv", "videos/1", "best")]
+
+
+async def test_disabled_channel_skips_both_checks(make_runtime):
+    rt = make_runtime()
+    await scheduler(rt, LIVE_CONFIG + "    live: false\n").run_round()
+    assert not rt.resolver.stream_calls and not rt.resolver.vod_calls
+
+
+async def test_activity_tracks_lookups_and_skips_completed_vods(make_runtime):
+    rt = make_runtime()
+    rt.resolver.streams = [Offline("offline"), URLS]
+    rt.resolver.vod_lists = [[VodInfo("v1", "First")]]
+    sched = scheduler(rt, BOTH_CONFIG)
+    seen = []
+
+    async def observe(seconds):
+        activity = rt.progress.activity
+        seen.append((activity.phase, activity.channel, activity.vod_id))
+        assert not rt.progress.snapshot()
+        await asyncio.sleep(0)
+
+    rt.sleep = observe
+    await sched.run_round()
+    await finish(sched)
+    assert seen == [
+        ("checking", "bob", ""),
+        ("fetching", "bob", ""),
+        ("queued", "bob", "v1"),
+    ]
+    assert rt.progress.activity is None
+    seen.clear()
+    rt.resolver.streams = [Offline("offline")]
+    await sched.run_round()
+    assert seen == [("checking", "bob", ""), ("fetching", "bob", "")]
+    assert rt.progress.activity is None

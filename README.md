@@ -139,6 +139,8 @@ Use the service name from your Compose file in place of `streamdl` if you rename
 
 In a TrueNAS app shell, run `status` directly.
 
+The dashboard shows the current channel while **Checking channels** or **Fetching VODs**. **Queued** shows the channel and VOD ID while StreamDL prepares a new download. Between rounds, the dashboard counts down to the next check. StreamDL reloads the config at the start of each round.
+
 The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress bars and estimated time remaining appear when enough information is available.
 
 Live recordings are green, VODs cyan, retries and reconnections yellow, and file joins magenta. Each state also has a text label. Set `NO_COLOR=1` in the environment running the command to disable colour. Piped output and `--once` print a single plain-text snapshot.
@@ -210,16 +212,26 @@ Basic YAML format. See `config/config.yml.example` for a couple of test sites.
 
 ## VOD Downloads (Twitch)
 
-StreamDL can download past broadcasts (VODs) from Twitch. Enable per-channel with the `vod` option:
+To record a Twitch channel live and download its past broadcasts (VODs), enable both options on one entry.
 
 ```yaml
 - site: twitch.tv
   channels:
-  - name: day9tv
-    quality: best
-    vod: true
-    vod_limit: 5  # Check the 5 most recent VODs (default: 10)
+    - name: day9tv
+      quality: best
+      live: true
+      vod: true
+      vod_limit: 5  # Check the 5 most recent VODs (default: 10)
 ```
+
+| Channel settings | What StreamDL checks |
+| --- | --- |
+| Neither flag, or only `live: true` | Live streams |
+| Only `vod: true` | VODs |
+| `live: true` and `vod: true` | Both |
+| `live: false` and `vod: false` | Neither |
+
+Existing configs work unchanged. You can still use separate entries for different live and VOD qualities. The two modes track downloads independently, so a recorded stream can also be saved as a VOD when Twitch publishes it.
 
 **How it works:**
 - On each tick, StreamDL checks for new VODs using yt-dlp
@@ -238,11 +250,6 @@ volumes:
 ```
 
 **Separate output directories:** Use `-vod-out` and `-vod-move` to send VODs to a different location than live streams. If not set, VODs use the same `-out` and `-move` directories.
-
-**Notes:**
-- `vod: true` and live streaming are mutually exclusive per channel entry
-- To download both live streams and VODs, add the same channel twice with different modes
-- Currently supported for Twitch only
 
 ## Post-Download Script Hook
 

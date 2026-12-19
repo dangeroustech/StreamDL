@@ -11,9 +11,11 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from . import log_setup
 from .settings import atoi
@@ -67,6 +69,15 @@ def progress_key_vod(channel: str, vod_id: str) -> str:
     return f"vod:{channel}:{vod_id}"
 
 
+@dataclass(frozen=True)
+class Activity:
+    """The scheduler performs one lookup at a time, alongside active downloads."""
+
+    phase: Literal["checking", "fetching", "queued"]
+    channel: str
+    vod_id: str = ""
+
+
 class ProgressStore:
     """Registry of active downloads, keyed by progress_key_live/progress_key_vod.
 
@@ -74,10 +85,20 @@ class ProgressStore:
     """
 
     def __init__(self) -> None:
+        self.activity: Activity | None = None
+        self.next_check_at: float | None = None  # event loop time, while idle
         self._items: dict[str, DownloadProgress] = {}
         # Size and time of a live recording's finished parts, added to the
         # current part's figures.
         self._bases: dict[str, tuple[int, float]] = {}
+
+    @contextmanager
+    def checking(self, activity: Activity) -> Iterator[None]:
+        self.activity = activity
+        try:
+            yield
+        finally:
+            self.activity = None
 
     def start(
         self,

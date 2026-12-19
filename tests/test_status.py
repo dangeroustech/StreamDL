@@ -5,8 +5,8 @@ import pytest
 
 from streamdl import status
 from streamdl.cli import main
-from streamdl.progress import DownloadKind, ProgressSample, ProgressStore
-from streamdl.web import StatusRow
+from streamdl.progress import Activity, DownloadKind, ProgressSample, ProgressStore
+from streamdl.web import StatusRow, StatusSnapshot
 
 
 def _rows(store):
@@ -88,7 +88,7 @@ def test_snapshot_bypasses_daemon_setup_and_writes_plain_text(
     tty, flags, monkeypatch, capsys
 ):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: tty)
-    monkeypatch.setattr(status, "_fetch_status", lambda: [])
+    monkeypatch.setattr(status, "_fetch_status", lambda: StatusSnapshot(downloads=[]))
     monkeypatch.setattr(
         status.time, "sleep", lambda _: pytest.fail("should not refresh")
     )
@@ -101,7 +101,9 @@ def test_snapshot_bypasses_daemon_setup_and_writes_plain_text(
 def test_terminal_refreshes_until_interrupted(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     store = ProgressStore()
-    monkeypatch.setattr(status, "_fetch_status", lambda: _rows(store))
+    monkeypatch.setattr(
+        status, "_fetch_status", lambda: StatusSnapshot(downloads=_rows(store))
+    )
 
     def sleep(seconds):
         assert seconds == 1
@@ -194,7 +196,7 @@ def test_no_color_and_plain_snapshots(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.setattr(status, "_fetch_status", lambda: rows)
+    monkeypatch.setattr(status, "_fetch_status", lambda: StatusSnapshot(downloads=rows))
 
     def stop(_):
         raise KeyboardInterrupt
@@ -227,7 +229,11 @@ def test_ascii_terminal_falls_back_to_readable_progress(monkeypatch):
     out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(out, "isatty", lambda: True)
-    monkeypatch.setattr(status, "_fetch_status", lambda: _rows(_sample_downloads()))
+    monkeypatch.setattr(
+        status,
+        "_fetch_status",
+        lambda: StatusSnapshot(downloads=_rows(_sample_downloads())),
+    )
 
     def stop(_):
         raise KeyboardInterrupt
@@ -235,3 +241,39 @@ def test_ascii_terminal_falls_back_to_readable_progress(monkeypatch):
     monkeypatch.setattr(status.time, "sleep", stop)
     assert main(["status"]) == 0
     assert b"53%" in out.buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "activity,expected",
+    [
+        (Activity("checking", "teampgp"), "Checking channels  teampgp"),
+        (Activity("fetching", "teampgp"), "Fetching VODs  teampgp"),
+        (Activity("queued", "teampgp", "v123"), "Queued  teampgp #v123"),
+    ],
+)
+def test_activity_before_and_during_downloads(activity, expected):
+    frame = status.render_dashboard([], 80, color=False, activity=activity)
+    assert (
+        expected in frame and "0 active" in frame and "No active downloads" not in frame
+    )
+    assert status.render_status([], activity=activity) == expected
+
+    rows = _rows(_sample_downloads())
+    frame = status.render_dashboard(rows, 80, color=False, activity=activity)
+    assert expected in frame and "2 active" in frame and "1 VOD" in frame
+    assert "53%" in frame and "Recording" in frame
+    plain = status.render_status(rows, activity=activity)
+    assert expected in plain and "53%" in plain and "\x1b" not in plain
+
+
+def test_countdown_between_rounds():
+    frame = status.render_dashboard([], 40, color=False, next_check_seconds=23)
+    assert "Next check in 23s" in frame
+    assert "No active downloads." not in frame
+
+
+def test_queued_activity_keeps_id_visible_in_narrow_terminal():
+    activity = Activity("queued", "東京" * 30, "v12345678")
+    frame = status.render_dashboard([], 32, color=False, activity=activity)
+    assert "Queued" in frame and "5678" in frame
+    assert all(status._cells(line) <= 32 for line in frame.splitlines())

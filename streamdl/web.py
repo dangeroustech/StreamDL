@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import math
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Literal
 
 import uvicorn
@@ -12,12 +15,17 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, FiniteFloat, field_validator
 
-from .progress import DownloadKind, DownloadProgress, ProgressStore
+from .progress import Activity, DownloadKind, DownloadProgress, ProgressStore
 
 ALL_INTERFACES = (
     "0.0.0.0"  # nosec B104 - runs in a container; compose decides what's published
 )
 DEFAULT_PORT = 8080
+
+
+def _safe_label(value: str) -> str:
+    # Both config and extractor output can contain URLs or terminal escapes.
+    return value if re.fullmatch(r"[\w.@ -]*", value) else "?"
 
 
 class StatusRow(BaseModel):
@@ -33,11 +41,22 @@ class StatusRow(BaseModel):
     eta: FiniteFloat | None
     status: Literal["", "reconnecting", "retrying", "joining"]
 
-    @field_validator("channel", "vod_id")
+    safe_label = field_validator("channel", "vod_id")(_safe_label)
+
+
+class StatusSnapshot(BaseModel):
+    downloads: list[StatusRow]
+    activity: Activity | None = None
+    next_check_seconds: int | None = None
+
+    @field_validator("activity")
     @classmethod
-    def safe_label(cls, value: str) -> str:
-        # Both config and extractor output can contain URLs or terminal escapes.
-        return value if re.fullmatch(r"[\w.@ -]*", value) else "?"
+    def safe_activity(cls, value: Activity | None) -> Activity | None:
+        if value is None:
+            return None
+        return replace(
+            value, channel=_safe_label(value.channel), vod_id=_safe_label(value.vod_id)
+        )
 
 
 def create_app(progress: ProgressStore | None = None) -> FastAPI:
@@ -48,8 +67,10 @@ def create_app(progress: ProgressStore | None = None) -> FastAPI:
     async def health() -> str:
         return "OK"
 
-    @app.get("/status", response_model=list[StatusRow])
-    async def status(request: Request, response: Response) -> list[DownloadProgress]:
+    @app.get("/status", response_model=list[StatusRow] | StatusSnapshot)
+    async def status(
+        request: Request, response: Response, activity: bool = False
+    ) -> list[DownloadProgress] | StatusSnapshot:
         # Check the socket peer and reject requests through proxies or other hosts.
         if (
             progress is None
@@ -61,7 +82,21 @@ def create_app(progress: ProgressStore | None = None) -> FastAPI:
         ):
             raise HTTPException(status_code=404)
         response.headers["Cache-Control"] = "no-store"
-        return progress.snapshot()
+        downloads = progress.snapshot()
+        if not activity:
+            return downloads  # Preserve the original array for existing clients.
+        deadline = progress.next_check_at
+        return StatusSnapshot(
+            downloads=[
+                StatusRow.model_validate(row, from_attributes=True) for row in downloads
+            ],
+            activity=progress.activity,
+            next_check_seconds=(
+                None
+                if deadline is None
+                else max(0, math.ceil(deadline - asyncio.get_running_loop().time()))
+            ),
+        )
 
     return app
 

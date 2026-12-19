@@ -60,8 +60,14 @@ class _Model(BaseModel):
 class Channel(_Model):
     name: str = ""
     quality: str = ""
+    live: bool | None = None
     vod: bool = False
     vod_limit: int = 0
+
+    @property
+    def check_live(self) -> bool:
+        # Before the live flag, setting vod selected VOD-only mode.
+        return not self.vod if self.live is None else self.live
 
     @property
     def effective_vod_limit(self) -> int:
