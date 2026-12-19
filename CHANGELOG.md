@@ -1,3 +1,10 @@
+### [4.1.2](https://github.com/dangeroustech/StreamDL/compare/v4.1.1...v4.1.2) (2026-12-19)
+
+
+### 🐛 Bug Fixes
+
+* allow live and VOD checks on one channel entry and show pending work in the dashboard ([54cc9f5](https://github.com/dangeroustech/StreamDL/commit/54cc9f51ab81e4727691bb4cc468fa6b736d934b))
+
 ### [4.1.1](https://github.com/dangeroustech/StreamDL/compare/v4.1.0...v4.1.1) (2026-12-19)
 
 
