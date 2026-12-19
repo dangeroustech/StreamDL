@@ -1,3 +1,10 @@
+### [4.0.1](https://github.com/dangeroustech/StreamDL/compare/v4.0.0...v4.0.1) (2026-12-19)
+
+
+### 🐛 Bug Fixes
+
+* **release:** build the tagged version and verify the installed package ([30467a4](https://github.com/dangeroustech/StreamDL/commit/30467a49fad4bad0b52f4258044b5ab7599b426e))
+
 ## [4.0.0](https://github.com/dangeroustech/StreamDL/compare/v3.9.1...v4.0.0) (2026-12-19)
 
 
