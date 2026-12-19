@@ -31,10 +31,10 @@ RUN if [ -n "$RELEASE_TAG" ]; then \
 
 FROM python:3.14-slim-trixie
 
-# gosu drops to PUID/PGID; tini reaps orphaned post-script children as PID 1;
-# tzdata makes TZ work for recording filenames
+# util-linux provides setpriv for switching to PUID/PGID.
+# tini reaps orphaned post-script children, and tzdata supplies recording time zones.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends gosu tini tzdata ca-certificates && \
+    apt-get install -y --no-install-recommends util-linux tini tzdata ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=deno /deno /usr/local/bin/deno
