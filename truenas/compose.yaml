@@ -1,0 +1,35 @@
+services:
+  streamdl:
+    image: dangeroustech/streamdl:client_stable
+    restart: unless-stopped
+    environment:
+      # Match these IDs to the account with access to your datasets.
+      PUID: "568"
+      PGID: "568"
+      TZ: Etc/UTC
+      TICK_TIME: "60"
+      LOG_LEVEL: INFO
+      LOG_DEST: stdout
+    # Replace all four source paths. Create config/config.yml before deploying.
+    volumes:
+      - type: bind
+        source: /mnt/tank/streamdl/config
+        target: /app/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/tank/streamdl/data
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/tank/streamdl/incomplete
+        target: /app/dl
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /mnt/tank/streamdl/complete
+        target: /app/out
+        bind:
+          create_host_path: false
