@@ -1,4 +1,4 @@
-"""Command-line entry point: parse flags, set up logging, run until SIGINT/SIGTERM."""
+"""Command-line entry point for the recording daemon and its status display."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .resolver import LibraryResolver
 from .runtime import Runtime
 from .scheduler import Scheduler
 from .settings import Settings
+from .status import show_status
 from .web import WebServer, create_app
 
 log = logging.getLogger("streamdl")
@@ -118,6 +119,22 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     )
     flag("vod-out", default="", help="in-progress folder for VODs (default: -out)")
     flag("vod-move", default="", help="finished folder for VODs (default: -move)")
+    commands = parser.add_subparsers(
+        dest="command", title="commands (omit to run the daemon)", metavar="[status]"
+    )
+    status = commands.add_parser(
+        "status",
+        help="show active downloads on the running local instance",
+        description=(
+            "Show live and VOD downloads on the running local instance. "
+            "Refresh every second in a terminal until Ctrl+C. "
+            "Piped or redirected output prints once."
+        ),
+        allow_abbrev=False,
+    )
+    status.add_argument(
+        "--once", "-once", action="store_true", help="print one snapshot and exit"
+    )
     return parser
 
 
@@ -126,6 +143,8 @@ def main(
 ) -> int:
     env = os.environ if env is None else env
     args = build_parser(env).parse_args(argv)
+    if args.command == "status":
+        return show_status(once=args.once)
     try:
         logging_cfg = setup_logging(
             args.log_level, args.log_dest, args.log_file, args.data
@@ -189,7 +208,7 @@ async def run(settings: Settings, config: ConfigLoader) -> int:
         resolver=LibraryResolver(twitch_token=settings.twitch.oauth_token),
     )
     scheduler = Scheduler(rt, config)
-    web = WebServer(create_app())
+    web = WebServer(create_app(rt.progress))
     stop = asyncio.Event()
     _install_signal_handlers(stop)
     web_task = asyncio.create_task(_serve_web(web, stop), name="web")
