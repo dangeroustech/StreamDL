@@ -1,3 +1,10 @@
+### [4.0.3](https://github.com/dangeroustech/StreamDL/compare/v4.0.2...v4.0.3) (2026-12-19)
+
+
+### 🐛 Bug Fixes
+
+* **db:** harden the SQLite connection used for VOD tracking ([5733424](https://github.com/dangeroustech/StreamDL/commit/5733424a018edcebfd5bb10ad8e7297ee8f56a85))
+
 ### [4.0.2](https://github.com/dangeroustech/StreamDL/compare/v4.0.1...v4.0.2) (2026-12-19)
 
 
