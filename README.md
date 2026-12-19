@@ -272,6 +272,8 @@ Use the same config and data directory as the daemon. The channel must have one 
 
 On the next successful VOD check, StreamDL considers the latest `vod_limit` results. It retries completed VODs whose MP4s are missing from both the in-progress and completed folders, including configured channel subfolders. It matches StreamDL filenames by channel and VOD ID, so title changes are fine. A post-script that renames or moves a file elsewhere can make it appear missing. Restored downloads run the usual post-script.
 
+If you put an MP4 back while recovery is running, StreamDL keeps your copy and skips the post-script for that VOD. To avoid replacing files, recovery requires hard link support within the completed folder. The in-progress and completed folders can be on different filesystems.
+
 Active downloads continue. Older VODs outside the configured window stay in the history. Watch progress with `just` or `streamdl status`.
 
 ## Post-Download Script Hook

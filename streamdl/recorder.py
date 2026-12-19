@@ -10,6 +10,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import tempfile
 from collections.abc import Coroutine
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -709,7 +710,11 @@ def existing_vod_ids(settings: Settings, user: str) -> set[str]:
         with entries:
             for entry in entries:
                 name = entry.name.lower()
-                if name.startswith(prefix) and name.endswith(".mp4"):
+                if (
+                    name.startswith(prefix)
+                    and name.endswith(".mp4")
+                    and entry.is_file()
+                ):
                     found.add(name[len(prefix) : -4].partition("_")[0])
     return found
 
@@ -725,8 +730,7 @@ async def record_vod(
 ) -> None:
     """Download one VOD with stream copy and record the outcome in the database.
 
-    A download cancelled by shutdown stays 'downloading', so the stale threshold
-    re-claims it in a later round.
+    Cancelled downloads keep their claim until the stale threshold expires.
     """
     key = progress_key_vod(user, vod.id)
     rt.progress.start(
@@ -762,13 +766,59 @@ async def _record_vod(
         + (f"_{title}" if title else "")
         + ".mp4"
     )
-    dirs = await _prepare_dirs(s.vod_out_dir, s.vod_move_dir, user, s.subfolder)
-    if dirs is None:
+    recovery = db.status(vod.id) == "recovering"
+    try:
+        if recovery and await asyncio.to_thread(_vod_present, s, user, vod.id):
+            db.mark_completed(vod.id)
+            return
+        dirs = await _prepare_dirs(s.vod_out_dir, s.vod_move_dir, user, s.subfolder)
+        if dirs is None:
+            mark_vod_failed(db, vod.id)
+            return
+        out_dir, move_dir = dirs
+        new_path = os.path.join(move_dir, filename)
+        # FFmpeg uses -y. Never point it at a path a user may have restored.
+        with contextlib.ExitStack() as stack:
+            if recovery:
+                out_dir = stack.enter_context(
+                    tempfile.TemporaryDirectory(
+                        prefix=".streamdl-", dir=out_dir, ignore_cleanup_errors=True
+                    )
+                )
+            out_path = os.path.join(out_dir, filename)
+            if await _download_vod(rt, user, vod, url, db, writer, out_path):
+                await _run_to_completion(
+                    _finish_vod(
+                        rt,
+                        user,
+                        site,
+                        vod,
+                        post_script,
+                        db,
+                        out_path,
+                        new_path,
+                        recovery,
+                    )
+                )
+    except OSError as e:
+        log.error("Cannot prepare VOD %s: %s", vod.id, e)
         mark_vod_failed(db, vod.id)
-        return
-    out_dir, move_dir = dirs
-    out_path = os.path.join(out_dir, filename)
-    new_path = os.path.join(move_dir, filename)
+
+
+def _vod_present(settings: Settings, user: str, vod_id: str) -> bool:
+    return vod_id.lower() in existing_vod_ids(settings, user)
+
+
+async def _download_vod(
+    rt: Runtime,
+    user: str,
+    vod: VodInfo,
+    url: str,
+    db: VodDB,
+    writer: FfmpegLogWriter,
+    out_path: str,
+) -> bool:
+    s = rt.settings
     log.info("Starting VOD download for %s: %s", user, vod.title)
 
     args = build_vod_args(url, out_path, ffmpeg=s.ffmpeg_path)
@@ -778,7 +828,7 @@ async def _record_vod(
     except OSError as e:
         log.error("Failed to start FFmpeg for VOD %s: %s", vod.id, e)
         mark_vod_failed(db, vod.id)
-        return
+        return False
     if returncode != 0:
         reason = describe_exit(returncode)
         log.warning("FFmpeg failed for VOD %s: %s", vod.id, reason)
@@ -786,12 +836,33 @@ async def _record_vod(
             log.debug("FFmpeg log tail for VOD %s:\n%s", vod.id, sanitize_log(tail))
         rt.notices.warn(user, f"VOD {vod.id} recording failed: {reason}")
         mark_vod_failed(db, vod.id)
-        return
+        return False
 
     log.debug("VOD %s download complete", vod.id)
-    await _run_to_completion(
-        _finish_vod(rt, user, site, vod, post_script, db, out_path, new_path)
-    )
+    return True
+
+
+def _publish_recovery(
+    settings: Settings, user: str, vod_id: str, source: str, destination: str
+) -> bool:
+    # Stage any cross-filesystem copy privately before the final check. Link
+    # on the target filesystem so even a last-moment restore cannot be replaced.
+    with tempfile.TemporaryDirectory(
+        prefix=".streamdl-",
+        dir=os.path.dirname(destination),
+        ignore_cleanup_errors=True,
+    ) as stage:
+        staged = os.path.join(stage, "recording.mp4")
+        move_file(source, staged)
+        if _vod_present(settings, user, vod_id):
+            return False
+        try:
+            os.link(staged, destination)
+        except FileExistsError:
+            if os.path.isfile(destination):
+                return False
+            raise
+    return True
 
 
 async def _finish_vod(
@@ -803,9 +874,19 @@ async def _finish_vod(
     db: VodDB,
     out_path: str,
     new_path: str,
+    recovery: bool,
 ) -> None:
     try:
-        await asyncio.to_thread(move_file, out_path, new_path)
+        if recovery:
+            published = await asyncio.to_thread(
+                _publish_recovery, rt.settings, user, vod.id, out_path, new_path
+            )
+            if not published:
+                log.info("Keeping existing VOD %s for %s", vod.id, user)
+                db.mark_completed(vod.id)
+                return
+        else:
+            await asyncio.to_thread(move_file, out_path, new_path)
     except OSError as e:
         log.error("Failed to move VOD file: %s", e)
         mark_vod_failed(db, vod.id)

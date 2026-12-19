@@ -223,16 +223,21 @@ class Scheduler:
                 log.error("Error claiming VOD %s: %s", vod.id, e)
                 retry = None  # Keep any request for a later round.
                 continue
-            if retry is not None:
+            if retry is not None and vod.id in retry:
                 retry.discard(vod.id)
+                if not claimed:
+                    log.warning(
+                        "Could not reclaim VOD %s for %s. Check its owner and status.",
+                        vod.id,
+                        channel.name,
+                    )
             if not claimed:
                 log.debug("VOD %s already completed or in progress, skipping", vod.id)
                 continue
             # Only show a queue entry after SQLite has accepted the claim.
             rt.progress.activity = Activity("queued", channel.name, vod.id)
             log.info("VOD to download for %s: %s (%s)", channel.name, vod.title, vod.id)
-            # If the round is cancelled during this lookup (shutdown), the claim stays
-            # 'downloading' until the stale cutoff lets a later run retry it, as in v3.
+            # If shutdown interrupts the lookup, the stale cutoff lets a later run retry it.
             try:
                 async with rt.site_lock(site.site):
                     urls = await rt.resolver.stream(

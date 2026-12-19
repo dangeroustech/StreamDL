@@ -80,7 +80,9 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     )
     flag(
         "config",
-        default=env.get("STREAMDL_CONFIG") or "config.yml",
+        default=env.get("STREAMDL_CONFIG")
+        or env.get("STREAMDL_DEFAULT_CONFIG")
+        or "config.yml",
         help="config file path",
     )
     flag("out", default="", help="folder for in-progress recordings")
