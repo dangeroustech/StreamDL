@@ -38,7 +38,7 @@ In the TrueNAS shell or through a file share, save the YAML below as `/mnt/tank/
 If you're on v3, follow the [single-container migration](../README.md#upgrading-from-v3). For v4, wait for recordings to finish and back up `config` and `data`.
 
 - **Stable releases.** When TrueNAS detects a new `client_stable` image, select **streamdl** and [**Application Info → ⋮ → Update**](https://apps.truenas.com/managing-apps/managing-installed-apps/#updating-apps).
-- **Pinned releases.** Use **Edit** to set a published image tag such as `client_v4.0.3` and save the YAML.
+- **Pinned releases.** Use **Edit** to set a published image tag such as `client_v4.1.0` and save the YAML.
 
 Keep the same mounts and recheck the logs after deployment.
 
