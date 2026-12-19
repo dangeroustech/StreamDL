@@ -33,6 +33,11 @@ class VodDB:
         os.makedirs(os.path.dirname(path) or ".", mode=0o755, exist_ok=True)
         self._conn = sqlite3.connect(path, isolation_level=None)
         try:
+            # VOD tracking needs only a plain table, even in an existing database.
+            self._conn.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
+            self._conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+            self._conn.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, False)
+            self._conn.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_VIEW, False)
             self._conn.execute(_SCHEMA)
         except sqlite3.Error:
             self._conn.close()

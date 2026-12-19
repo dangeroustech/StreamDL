@@ -195,6 +195,8 @@ StreamDL can download past broadcasts (VODs) from Twitch. Enable per-channel wit
 - VOD files are named: `{user}_vod_{id}_{title}.mp4`
 - Stream copy is used by default (no re-encoding) for fast downloads
 
+Only restore `streamdl.db` from a trusted backup. StreamDL disables SQLite triggers and views on its connection and continues to use the existing v3 tracking table.
+
 **Docker volume:** Mount the data directory to persist the VOD tracking database across container restarts. If using the default `-data` path:
 
 ```yaml
