@@ -66,6 +66,23 @@ def test_unknown_vod_progress_and_long_channel():
     assert "alice" * 15 in status.render_status(rows)
 
 
+def test_narrow_terminal_keeps_vod_progress_and_id_visible():
+    store = ProgressStore()
+    store.start(
+        "a",
+        channel="pine" * 12,
+        kind=DownloadKind.VOD,
+        vod_id="12345678",
+        total_duration=600,
+    )
+    store.update("a", ProgressSample(size_bytes=1024, duration=150, speed=2.5))
+    snapshot = status.render_status(_rows(store), 40)
+    assert all(len(line) <= 40 for line in snapshot.splitlines())
+    assert "pine" in snapshot and "5678" in snapshot
+    assert "25%" in snapshot and "ETA 3m00s" in snapshot
+    assert "1.0KiB" in snapshot and "2.50x" in snapshot
+
+
 @pytest.mark.parametrize("tty,flags", [(True, ["--once"]), (False, [])])
 def test_snapshot_bypasses_daemon_setup_and_writes_plain_text(
     tty, flags, monkeypatch, capsys

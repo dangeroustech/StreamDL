@@ -44,6 +44,15 @@ for directory in ("/app/dl", "/app/out", "/app/data", "/home/streamdl/.cache"):
     assert (st.st_uid, st.st_gid) == (uid, gid), directory
 print(f"PASS: StreamDL runs as {uid}:{gid} with supplementary groups {groups}")
 PY
+
+  # The installed status command must work without root or a published port.
+  IFS=, read -r uid gid _ <<< "$expected"
+  snapshot=$(docker exec --user "$uid:$gid" "$container" streamdl status --once)
+  if [[ -z "$snapshot" || "$snapshot" == *$'\033'* ]]; then
+    echo "Expected a plain-text status snapshot, got: $snapshot" >&2
+    exit 1
+  fi
+  echo "PASS: streamdl status --once as $uid:$gid"
 )
 
 check_user 1000,1000

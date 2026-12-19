@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import textwrap
 import time
 from contextlib import closing, suppress
 from http.client import HTTPConnection, HTTPException
@@ -36,6 +37,25 @@ def _progress(row: StatusRow) -> str:
     return f"[{'#' * filled}{'-' * (10 - filled)}] {percent}%"
 
 
+def _label(text: str, width: int) -> str:
+    # Keep the end of the VOD ID so simultaneous downloads stay distinct.
+    if len(text) > width:
+        return text[: width - 7] + "..." + text[-4:]
+    return text
+
+
+def _compact_row(row: tuple[str, ...], columns: int) -> str:
+    kind, label, size, duration, speed, progress, eta = row
+    name = _label(label, max(9, columns - len(kind) - 1))
+    lines = [f"{kind} {name}", f"{size}  {duration}  {speed}"]
+    if progress != "-":
+        lines.append(progress if eta == "-" else f"{progress}  ETA {eta}")
+    return "\n".join(
+        textwrap.fill(line, width=max(1, columns), break_on_hyphens=False)
+        for line in lines
+    )
+
+
 def render_status(downloads: list[StatusRow], columns: int | None = None) -> str:
     if not downloads:
         return "No active downloads."
@@ -59,13 +79,14 @@ def render_status(downloads: list[StatusRow], columns: int | None = None) -> str
 
     widths = [max(map(len, column)) for column in zip(*rows)]
     if columns is not None:
-        # Keep the end of the VOD ID so simultaneous downloads stay distinct.
         other = sum(widths) - widths[1] + len(widths) - 1
-        widths[1] = min(widths[1], max(9, columns - other))
+        if columns - other < 9:
+            # Stack each download when a table would wrap across terminal lines.
+            return "\n\n".join(_compact_row(row, columns) for row in rows[1:])
+        widths[1] = min(widths[1], columns - other)
     lines = []
     for kind, label, size, duration, speed, progress, eta in rows:
-        if len(label) > widths[1]:
-            label = label[: widths[1] - 7] + "..." + label[-4:]
+        label = _label(label, widths[1])
         lines.append(
             f"{kind:<4} {label:<{widths[1]}} {size:>{widths[2]}} "
             f"{duration:>{widths[3]}} {speed:>{widths[4]}} "

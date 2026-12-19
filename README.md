@@ -127,6 +127,20 @@ group_add:
 
 On TrueNAS / Kubernetes-style apps, map the same device and supplemental groups through the UI or runtime equivalent of Docker `devices` + `group_add`.
 
+### Watching downloads
+
+Open the read-only dashboard in the running container. It refreshes every second. Press Ctrl+C to exit while recordings continue.
+
+```shell
+docker compose exec streamdl streamdl status
+```
+
+The first `streamdl` is the Compose service name. In a TrueNAS app shell, run `streamdl status` directly. For a single snapshot in a script, use `docker compose exec -T streamdl streamdl status --once`.
+
+The dashboard shows active live recordings and VOD downloads. VOD progress and remaining time appear when enough information is available. Piped or redirected output prints once.
+
+The command reads `/status` over the container's loopback interface. No host port needs to be published. Anyone with local access to that interface can see channel names, VOD IDs and progress.
+
 ### Logging
 
 StreamDL can send full application logs to a file, container stdout, or both:
@@ -160,6 +174,8 @@ cp config/config.yml.example config/config.yml
 # Run StreamDL (uv installs the dependencies into .venv on first run)
 uv run --no-dev streamdl -config ./config/config.yml -out ./downloads/incomplete -move ./downloads/complete -data ./data -time 300
 ```
+
+In another terminal on the same host, run `uv run --no-dev streamdl status` to [watch downloads](#watching-downloads).
 
 ## Config File
 
