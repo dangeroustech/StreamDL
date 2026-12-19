@@ -58,5 +58,5 @@ PY
 )
 
 check_user 1000,1000
-check_user 14567,14568,44,45678 -e PUID=14567 -e PGID=14568 \
+check_user 14567,14568,44,45678 -e PUID=14567 -e PGID=14568 -e STREAMDL_CONFIG= \
   --group-add 0 --group-add 44 --group-add 14568 --group-add 45678

@@ -24,7 +24,7 @@ Flags accept one or two leading dashes (`-config` or `--config`).
 | Flag           | Description                                                  | Default           |
 | -------------- | ------------------------------------------------------------ | ----------------- |
 | `-h`, `--help` | Show this help message and exit                              | -                 |
-| `-config`      | Location of config file (full path inc filename)             | `config.yml`      |
+| `-config`      | Location of config file (full path inc filename)             | `config.yml` (`/app/config/config.yml` in Docker) |
 | `-out`         | Folder for in-progress recordings; must be set to a usable folder | none (the image uses `/app/dl`) |
 | `-move`        | Folder finished recordings are moved to; must be set to a usable folder | none (the image uses `/app/out`) |
 | `-time`        | Time interval to check for streams (in seconds)              | `60`              |
@@ -155,7 +155,7 @@ If you installed with Compose without cloning the repository, copy the bundled `
 docker compose cp streamdl:/app/justfile ./justfile
 ```
 
-With [just](https://just.systems/) installed on the host, run `just` or `just status` from that directory. Use `just status --once` for a snapshot. The recipe looks for `streamdl` first, then `client`.
+With [just](https://just.systems/) installed on the host, run `just` or `just status` from that directory. Use `just status --once` for a snapshot. The recipes look for `streamdl` first, then `client`. For another service name, use `just service=recorder status`. If you copied the file before upgrading, copy it again to pick up new recipes, preserving any local edits.
 
 ### Logging
 
@@ -250,6 +250,31 @@ volumes:
 ```
 
 **Separate output directories:** Use `-vod-out` and `-vod-move` to send VODs to a different location than live streams. If not set, VODs use the same `-out` and `-move` directories.
+
+### Restore missing Twitch VODs
+
+Deleting an MP4 leaves its completed record in the database. To check a channel once for missing recordings, run this in your Compose directory, replacing `teampgp` with the Twitch login.
+
+```shell
+just redownload teampgp
+```
+
+The recipe runs the StreamDL CLI inside the active container. Each of these commands queues the same check. Choose the one that matches your installation.
+
+| Installation | Command |
+| --- | --- |
+| Compose without just | `docker compose exec -T streamdl streamdl redownload teampgp` |
+| Compose with a custom service name | `just service=recorder redownload teampgp` |
+| TrueNAS app shell or container shell | `streamdl redownload teampgp` |
+| Native install with custom paths | `streamdl -config ./config/config.yml -data ./data redownload teampgp` |
+
+Use the same config and data directory as the daemon. The channel must have one Twitch entry with `vod: true`. The CLI saves a request in the existing SQLite database. Repeating the command while the request is pending queues no extra work. A restart or a failed Twitch lookup leaves the request pending.
+
+On the next successful VOD check, StreamDL considers the latest `vod_limit` results. It retries completed VODs whose MP4s are missing from both the in-progress and completed folders, including configured channel subfolders. It matches StreamDL filenames by channel and VOD ID, so title changes are fine. A post-script that renames or moves a file elsewhere can make it appear missing. Restored downloads run the usual post-script.
+
+If you put an MP4 back while recovery is running, StreamDL keeps your copy and skips the post-script for that VOD. To avoid replacing files, recovery requires hard link support within the completed folder. The in-progress and completed folders can be on different filesystems.
+
+Active downloads continue. Older VODs outside the configured window stay in the history. Watch progress with `just` or `streamdl status`.
 
 ## Post-Download Script Hook
 

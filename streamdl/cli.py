@@ -6,19 +6,24 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 import signal
+import sqlite3
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
+from pathlib import Path
 from typing import NoReturn
 
 from .config import ConfigError, ConfigLoader, load_config
 from .log_setup import LogDest, setup_logging
-from .resolver import LibraryResolver
+from .resolver import LibraryResolver, is_twitch
 from .runtime import Runtime
 from .scheduler import Scheduler
 from .settings import Settings
 from .status import show_status
+from .vod_db import VodDB
 from .web import WebServer, create_app
 
 log = logging.getLogger("streamdl")
@@ -73,7 +78,13 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     parser.add_argument(
         "-h", "-help", "--help", action="help", help="show this help and exit"
     )
-    flag("config", default="config.yml", help="config file path")
+    flag(
+        "config",
+        default=env.get("STREAMDL_CONFIG")
+        or env.get("STREAMDL_DEFAULT_CONFIG")
+        or "config.yml",
+        help="config file path",
+    )
     flag("out", default="", help="folder for in-progress recordings")
     flag("move", default="", help="folder that finished recordings are moved to")
     flag(
@@ -120,7 +131,9 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     flag("vod-out", default="", help="in-progress folder for VODs (default: -out)")
     flag("vod-move", default="", help="finished folder for VODs (default: -move)")
     commands = parser.add_subparsers(
-        dest="command", title="commands (omit to run the daemon)", metavar="[status]"
+        dest="command",
+        title="commands (omit to run the daemon)",
+        metavar="[status|redownload]",
     )
     status = commands.add_parser(
         "status",
@@ -135,7 +148,57 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     status.add_argument(
         "--once", "-once", action="store_true", help="print one snapshot and exit"
     )
+    redownload = commands.add_parser(
+        "redownload",
+        help="retry missing Twitch VODs on the next channel check",
+        description="Queue a one-time check for missing completed VODs within the channel's vod_limit.",
+        allow_abbrev=False,
+    )
+    redownload.add_argument(
+        "channel", help="Twitch login with vod enabled in the config"
+    )
     return parser
+
+
+def _redownload(channel: str, config: Path, data: Path) -> int:
+    if not re.fullmatch(r"[a-zA-Z0-9_]+", channel):
+        print(
+            "Expected a Twitch channel name without a URL or @ prefix.", file=sys.stderr
+        )
+        return 1
+    try:
+        matches = [
+            (site.site, entry)
+            for site in load_config(config)
+            if is_twitch(site.site)
+            for entry in site.channels
+            if entry.vod and entry.name.lower() == channel.lower()
+        ]
+    except ConfigError as e:
+        print(f"Config error: {e}", file=sys.stderr)
+        return 1
+    if len(matches) != 1:
+        print(
+            f"Expected one Twitch entry with vod: true for {channel}.", file=sys.stderr
+        )
+        return 1
+    site, entry = matches[0]
+    try:
+        with closing(VodDB(str(data / "streamdl.db"), existing=True)) as db:
+            queued = db.request_redownload(site, entry.name)
+    except sqlite3.Error as e:
+        print(
+            f"Cannot queue request in the VOD database at {data}: {e}. "
+            "Check -data and let StreamDL initialise VOD tracking first.",
+            file=sys.stderr,
+        )
+        return 1
+    action = "queued" if queued else "already queued"
+    print(
+        f"Missing VOD check {action} for {entry.name}. "
+        f"StreamDL will check up to {entry.effective_vod_limit} recent VODs on the next pass."
+    )
+    return 0
 
 
 def main(
@@ -145,6 +208,8 @@ def main(
     args = build_parser(env).parse_args(argv)
     if args.command == "status":
         return show_status(once=args.once)
+    if args.command == "redownload":
+        return _redownload(args.channel, Path(args.config), Path(args.data))
     try:
         logging_cfg = setup_logging(
             args.log_level, args.log_dest, args.log_file, args.data
