@@ -1,3 +1,15 @@
+### [4.1.1](https://github.com/dangeroustech/StreamDL/compare/v4.1.0...v4.1.1) (2026-12-19)
+
+
+### 📚 Documentation
+
+* **truenas:** use v4.1.0 in the pinned release example ([f4cedb8](https://github.com/dangeroustech/StreamDL/commit/f4cedb8d7882d073e9f196bc164ca2fa6883c42e))
+
+
+### 🐛 Bug Fixes
+
+* **docker:** bundle the host justfile and support the v3 Compose service name ([ae04e03](https://github.com/dangeroustech/StreamDL/commit/ae04e03827e1c49370ccae700797b984aecedd85))
+
 ## [4.1.0](https://github.com/dangeroustech/StreamDL/compare/v4.0.3...v4.1.0) (2026-12-19)
 
 
