@@ -95,6 +95,20 @@ def test_defaults():
     assert args.data == "/app/data"
 
 
+@pytest.mark.parametrize("args", [[], ["redownload", "teampgp"]])
+def test_daemon_and_redownload_share_config_defaults(args):
+    env = {"STREAMDL_CONFIG": ""}
+    assert build_parser(env).parse_args(args).config == "config.yml"
+    env["STREAMDL_DEFAULT_CONFIG"] = "/app/config/config.yml"
+    assert build_parser(env).parse_args(args).config == "/app/config/config.yml"
+    env["STREAMDL_CONFIG"] = "/custom.yml"
+    assert build_parser(env).parse_args(args).config == "/custom.yml"
+    assert (
+        build_parser(env).parse_args(["-config", "/flag.yml", *args]).config
+        == "/flag.yml"
+    )
+
+
 def test_logging_defaults_come_from_env():
     args = build_parser(
         {"LOG_LEVEL": "debug", "LOG_DEST": "stdout", "LOG_FILE": "/x.log"}
