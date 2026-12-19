@@ -47,7 +47,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=build /app/.venv /app/.venv
 
 COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+COPY --chmod=755 status.sh /usr/local/bin/status
+RUN chmod +x /app/entrypoint.sh && \
+    ln -s /app/.venv/bin/streamdl /usr/local/bin/streamdl
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
   CMD ["/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5)"]
