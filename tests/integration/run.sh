@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Integration test: finds a live Twitch stream, downloads ~10 seconds, validates the output.
+# Integration test: finds a live Twitch stream, downloads ~15 seconds, validates the output.
 #
 # Usage: ./tests/integration/run.sh
 #
-# Requires: docker compose, ffprobe
+# Requires: docker compose (ffprobe and Python run inside the StreamDL image)
 #
 # Env:
-#   INTEGRATION_FORCE_BUILD=1  Rebuild the client image on every start_client call
+#   INTEGRATION_FORCE_BUILD=1  Rebuild the image on every start_streamdl call
 #                              (default: build once, then recreate only)
 #   LIVE_CHANNEL=<name>        Probe this Twitch channel first (falls back to the list below)
 #   VOD_CHANNEL=<name>         Use this channel for the VOD phase instead of probing
+#   NOTICE_TIMEOUT=<seconds>   How long each notice test waits for its notice (default 120)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.integration.yml"
+IMAGE="streamdl-integration:local"
 CONFIG_DIR="$SCRIPT_DIR/config"
 OUTPUT_DIR="$SCRIPT_DIR/output"
 TIMEOUT_SECONDS=120
+NOTICE_TIMEOUT="${NOTICE_TIMEOUT:-120}"
 FAILED=0
+
+# The container runs as the host user, so the host can delete what it writes
+PUID="$(id -u)"
+PGID="$(id -g)"
+export PUID PGID
 
 # Detect docker compose command — plugin, standalone, or direct path
 if docker compose version &>/dev/null; then
@@ -31,6 +39,11 @@ else
   echo "ERROR: docker compose not found"
   exit 1
 fi
+
+# Python from the StreamDL image, so the host needs nothing but Docker
+image_python() {
+  docker run --rm -i --entrypoint /app/.venv/bin/python "$IMAGE" "$@"
+}
 
 # High-traffic Twitch channels likely to be live at any given time.
 # The test iterates until one is found online.
@@ -55,49 +68,90 @@ CANDIDATE_CHANNELS=(
 )
 
 HOOKS_DIR="$SCRIPT_DIR/hooks"
+DATA_DIR="$SCRIPT_DIR/data"
+
+# Channel names go into YAML and URLs, so accept Twitch logins only
+for var in LIVE_CHANNEL VOD_CHANNEL; do
+  value="${!var:-}"
+  if [ -n "$value" ] && ! [[ "$value" =~ ^[A-Za-z0-9_]{1,25}$ ]]; then
+    echo "ERROR: $var must be a Twitch login (letters, digits and _, at most 25), got '$value'"
+    exit 1
+  fi
+done
+
 if [ -n "${LIVE_CHANNEL:-}" ]; then
   CANDIDATE_CHANNELS=("$LIVE_CHANNEL" "${CANDIDATE_CHANNELS[@]}")
 fi
 LIVE_CHANNEL=""
-CLIENT_BUILT=0
+
+# Delete paths under $SCRIPT_DIR. If the host user can't (files left by another
+# UID), delete them as root from a throwaway container. Never fails.
+remove_paths() {
+  rm -rf "$@" 2>/dev/null && return 0
+  local rel=() path
+  for path in "$@"; do
+    rel+=("/w/${path#"$SCRIPT_DIR"/}")
+  done
+  docker run --rm -v "$SCRIPT_DIR:/w" --entrypoint rm "$IMAGE" -rf "${rel[@]}" \
+    >/dev/null 2>&1 || true
+}
 
 cleanup() {
   echo "--- Tearing down ---"
   $DC -f "$COMPOSE_FILE" down --volumes --remove-orphans 2>/dev/null || true
-  rm -rf "$OUTPUT_DIR" "$CONFIG_DIR" "$HOOKS_DIR"
+  remove_paths "$OUTPUT_DIR" "$CONFIG_DIR" "$HOOKS_DIR" "$DATA_DIR"
 }
 trap cleanup EXIT
 
-# Recreate the client without restarting the server. Build the image once per run
-# unless INTEGRATION_FORCE_BUILD=1 (config/mount changes still apply via recreate).
-start_client() {
-  local build_args=()
-  if [ "${INTEGRATION_FORCE_BUILD:-0}" = "1" ] || [ "$CLIENT_BUILT" -eq 0 ]; then
-    build_args=(--build)
+# Recreate the container so config/mount changes apply. The image is built once in
+# Phase 1; INTEGRATION_FORCE_BUILD=1 rebuilds it on every start.
+start_streamdl() {
+  if [ "${INTEGRATION_FORCE_BUILD:-0}" = "1" ]; then
+    $DC -f "$COMPOSE_FILE" build streamdl
   fi
-  CLIENT_BUILT=1
-  $DC -f "$COMPOSE_FILE" up -d "${build_args[@]}" --force-recreate --no-deps client
+  $DC -f "$COMPOSE_FILE" up -d --force-recreate streamdl
 }
 
+# The channel's first notice must come after a wait line and its notices header.
+# Later rounds print more wait lines without it (notices are shown once).
 assert_notice_after_wait() {
   local logs="$1"
   local channel="$2"
-  printf '%s' "$logs" | python3 -c "
+  printf '%s' "$logs" | image_python -c '
 import sys
+channel = sys.argv[1]
 logs = sys.stdin.read()
-wait_idx = logs.rfind('Waiting')
-notice = '[${channel}]'
-notice_idx = logs.rfind(notice)
-if wait_idx == -1:
-    print('wait line not found', file=sys.stderr)
-    raise SystemExit(1)
+notice_idx = logs.find(f"[{channel}]")
 if notice_idx == -1:
-    print('notice not found for ${channel}', file=sys.stderr)
+    print(f"notice not found for {channel}", file=sys.stderr)
     raise SystemExit(1)
-if notice_idx < wait_idx:
-    print('notice appears before wait line', file=sys.stderr)
+wait_idx = logs.rfind("Waiting", 0, notice_idx)
+if wait_idx == -1:
+    print("notice appears before any wait line", file=sys.stderr)
     raise SystemExit(1)
-"
+if logs.find("--- notices ---", wait_idx, notice_idx) == -1:
+    print("notice not in the notices block after the wait line", file=sys.stderr)
+    raise SystemExit(1)
+' "$channel"
+}
+
+# Poll the logs until the notice shows up: a fresh container needs a few seconds to
+# start, look the channel up and sleep -batch before its first wait line (longer
+# when rate limited). Leaves the last logs read in NOTICE_LOGS.
+wait_for_notice() {
+  local channel="$1"
+  local deadline=$((SECONDS + NOTICE_TIMEOUT))
+  while :; do
+    NOTICE_LOGS=$($DC -f "$COMPOSE_FILE" logs streamdl 2>&1)
+    if assert_notice_after_wait "$NOTICE_LOGS" "$channel" 2>/dev/null; then
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      assert_notice_after_wait "$NOTICE_LOGS" "$channel" || true
+      return 1
+    fi
+    sleep 2
+  done
 }
 
 run_notice_tests() {
@@ -114,15 +168,13 @@ run_notice_tests() {
 EOF
 
   export LOG_LEVEL=INFO
-  start_client
-  sleep 8
+  start_streamdl
 
-  KICK_LOGS=$($DC -f "$COMPOSE_FILE" logs client 2>&1)
-  if assert_notice_after_wait "$KICK_LOGS" "nonexistent_user_12345"; then
+  if wait_for_notice "nonexistent_user_12345"; then
     echo "  PASS: Kick offline notice appears after wait line"
   else
     echo "  FAIL: Kick offline notice not found in expected order"
-    echo "$KICK_LOGS" | tail -40
+    echo "$NOTICE_LOGS" | tail -40
     FAILED=1
   fi
 
@@ -136,15 +188,13 @@ EOF
     quality: this_quality_does_not_exist
 EOF
 
-    start_client
-    sleep 8
+    start_streamdl
 
-    TWITCH_LOGS=$($DC -f "$COMPOSE_FILE" logs client 2>&1)
-    if assert_notice_after_wait "$TWITCH_LOGS" "$LIVE_CHANNEL"; then
+    if wait_for_notice "$LIVE_CHANNEL"; then
       echo "  PASS: Twitch quality notice appears after wait line"
     else
       echo "  FAIL: Twitch quality notice not found in expected order"
-      echo "$TWITCH_LOGS" | tail -40
+      echo "$NOTICE_LOGS" | tail -40
       FAILED=1
     fi
   else
@@ -156,8 +206,8 @@ echo "=== StreamDL Integration Test ==="
 echo ""
 
 # Clean slate
-rm -rf "$OUTPUT_DIR" "$CONFIG_DIR" "$HOOKS_DIR"
-mkdir -p "$OUTPUT_DIR/incomplete" "$OUTPUT_DIR/complete" "$OUTPUT_DIR/hook-markers" "$CONFIG_DIR" "$HOOKS_DIR"
+remove_paths "$OUTPUT_DIR" "$CONFIG_DIR" "$HOOKS_DIR" "$DATA_DIR"
+mkdir -p "$OUTPUT_DIR/incomplete" "$OUTPUT_DIR/complete" "$OUTPUT_DIR/hook-markers" "$CONFIG_DIR" "$HOOKS_DIR" "$DATA_DIR"
 
 # Create post-download hook script that writes a marker file with context
 cat > "$HOOKS_DIR/post_hook.sh" <<'HOOKEOF'
@@ -166,22 +216,9 @@ echo "${STREAMDL_TYPE}|${STREAMDL_USER}|${STREAMDL_SITE}|${STREAMDL_FILE}" > "/a
 HOOKEOF
 chmod +x "$HOOKS_DIR/post_hook.sh"
 
-# --- Phase 1: Start the server and find a live stream ---
-echo "--- Building and starting server ---"
-$DC -f "$COMPOSE_FILE" up -d --build server
-
-# Wait for server health check — use --wait if supported, otherwise poll
-echo "Waiting for server health check..."
-if $DC -f "$COMPOSE_FILE" up --help 2>&1 | grep -q -- '--wait'; then
-  $DC -f "$COMPOSE_FILE" up -d --wait server
-else
-  for i in $(seq 1 30); do
-    if $DC -f "$COMPOSE_FILE" exec -T server curl -sf http://localhost:8080/health &>/dev/null; then
-      break
-    fi
-    sleep 2
-  done
-fi
+# --- Phase 1: Build the image and find a live stream ---
+echo "--- Building the StreamDL image ---"
+$DC -f "$COMPOSE_FILE" build streamdl
 
 echo ""
 echo "--- Probing for a live Twitch stream ---"
@@ -189,23 +226,21 @@ echo "--- Probing for a live Twitch stream ---"
 for channel in "${CANDIDATE_CHANNELS[@]}"; do
   echo -n "  Trying $channel... "
 
-  # Use the server container's Python + Streamlink to check if the channel is live.
-  # This calls the same code path the gRPC server uses.
-  RESULT=$($DC -f "$COMPOSE_FILE" exec -T server \
-    /app/.venv/bin/python -c "
-import socket
+  # Use the image's Python + Streamlink to check if the channel is live.
+  RESULT=$(image_python -c '
+import socket, sys
 socket.setdefaulttimeout(15)
 from streamlink import Streamlink
 session = Streamlink()
 try:
-    streams = session.streams('https://twitch.tv/$channel')
+    streams = session.streams("https://twitch.tv/" + sys.argv[1])
     if streams:
-        print('LIVE')
+        print("LIVE")
     else:
-        print('OFFLINE')
+        print("OFFLINE")
 except Exception as e:
-    print(f'ERROR:{e}')
-" 2>/dev/null) || RESULT="ERROR"
+    print(f"ERROR:{e}")
+' "$channel" 2>/dev/null) || RESULT="ERROR"
 
   if [ "$RESULT" = "LIVE" ]; then
     echo "LIVE!"
@@ -231,7 +266,7 @@ fi
 echo ""
 echo "--- Using channel: $LIVE_CHANNEL ---"
 
-# --- Phase 2: Generate config and start the client ---
+# --- Phase 2: Generate config and start StreamDL ---
 cat > "$CONFIG_DIR/config.yml" <<EOF
 - site: twitch.tv
   post_script: /app/hooks/post_hook.sh
@@ -240,8 +275,8 @@ cat > "$CONFIG_DIR/config.yml" <<EOF
     quality: worst
 EOF
 
-echo "--- Starting client (will download ~10 seconds) ---"
-start_client
+echo "--- Starting StreamDL (will download ~15 seconds) ---"
+start_streamdl
 
 # --- Phase 3: Wait for a completed mp4 file ---
 echo "--- Waiting for download to complete (timeout: ${TIMEOUT_SECONDS}s) ---"
@@ -270,11 +305,8 @@ if [ -z "$FOUND_FILE" ]; then
   echo ""
   echo "FAIL: No completed mp4 file found after ${TIMEOUT_SECONDS}s"
   echo ""
-  echo "--- Client logs ---"
-  $DC -f "$COMPOSE_FILE" logs client 2>&1 | tail -50
-  echo ""
-  echo "--- Server logs ---"
-  $DC -f "$COMPOSE_FILE" logs server 2>&1 | tail -30
+  echo "--- StreamDL logs ---"
+  $DC -f "$COMPOSE_FILE" logs streamdl 2>&1 | tail -50
   FAILED=1
 else
   echo ""
@@ -283,17 +315,13 @@ else
   # --- Phase 4: Validate the mp4 with ffprobe ---
   echo "--- Validating with ffprobe ---"
 
-  # Use local ffprobe if available, otherwise run it in a plain ffmpeg container
-  if command -v ffprobe &>/dev/null; then
-    PROBE_OUTPUT=$(ffprobe -v quiet -print_format json -show_format -show_streams "$FOUND_FILE" 2>&1) || true
-  else
-    PROBE_OUTPUT=$(docker run --rm -v "$OUTPUT_DIR/complete:/data:ro" \
-      --entrypoint ffprobe mwader/static-ffmpeg:8.1 \
-      -v quiet -print_format json -show_format -show_streams "/data/$(basename "$FOUND_FILE")" 2>&1) || true
-  fi
+  # ffprobe from the StreamDL image, so the host needs nothing but Docker
+  PROBE_OUTPUT=$(docker run --rm -v "$OUTPUT_DIR/complete:/data:ro" \
+    --entrypoint ffprobe "$IMAGE" \
+    -v quiet -print_format json -show_format -show_streams "/data/$(basename "$FOUND_FILE")" 2>&1) || true
 
   # Parse validation results
-  DURATION=$(echo "$PROBE_OUTPUT" | python3 -c "
+  DURATION=$(echo "$PROBE_OUTPUT" | image_python -c "
 import json, sys
 try:
     data = json.load(sys.stdin)
@@ -302,7 +330,7 @@ except:
     print('0')
 " 2>/dev/null) || DURATION="0"
 
-  VIDEO_STREAMS=$(echo "$PROBE_OUTPUT" | python3 -c "
+  VIDEO_STREAMS=$(echo "$PROBE_OUTPUT" | image_python -c "
 import json, sys
 try:
     data = json.load(sys.stdin)
@@ -325,10 +353,10 @@ except:
     PASS=false
   fi
 
-  # Duration should be roughly 5-15 seconds (we asked for 10, allow some variance)
+  # Duration should be about 15 seconds (-t 15); only reject clearly broken files
   DURATION_INT=$(printf "%.0f" "$DURATION" 2>/dev/null || echo "0")
   if [ "$DURATION_INT" -lt 3 ]; then
-    echo "  FAIL: Duration too short (${DURATION}s, expected ~10s)"
+    echo "  FAIL: Duration too short (${DURATION}s, expected ~15s)"
     PASS=false
   fi
 
@@ -347,8 +375,8 @@ except:
     echo "--- ffprobe output ---"
     echo "$PROBE_OUTPUT"
     echo ""
-    echo "--- Client logs ---"
-    $DC -f "$COMPOSE_FILE" logs client 2>&1 | tail -50
+    echo "--- StreamDL logs ---"
+    $DC -f "$COMPOSE_FILE" logs streamdl 2>&1 | tail -50
     FAILED=1
   fi
 
@@ -375,9 +403,8 @@ echo ""
 echo "=== VOD Download Test ==="
 
 # Clean output and DB state for VOD test
-rm -rf "$OUTPUT_DIR/incomplete"/* "$OUTPUT_DIR/complete"/*
-rm -rf "$SCRIPT_DIR/data"
-mkdir -p "$SCRIPT_DIR/data"
+remove_paths "$OUTPUT_DIR/incomplete"/* "$OUTPUT_DIR/complete"/* "$DATA_DIR"
+mkdir -p "$DATA_DIR"
 
 # Channels known to have VODs, in priority order.
 # Override with VOD_CHANNEL env var to skip probing.
@@ -399,21 +426,20 @@ else
   echo "--- Probing for a channel with VODs ---"
   for vod_candidate in "${CANDIDATE_VOD_CHANNELS[@]}"; do
     echo -n "  Trying $vod_candidate... "
-    RESULT=$($DC -f "$COMPOSE_FILE" exec -T server \
-      /app/.venv/bin/python -c "
-import socket
+    RESULT=$(image_python -c '
+import socket, sys
 socket.setdefaulttimeout(15)
 import yt_dlp
 try:
-    with yt_dlp.YoutubeDL({'quiet': True, 'no_warnings': True, 'extract_flat': 'in_playlist', 'playlistend': 1}) as ydl:
-        info = ydl.extract_info('https://twitch.tv/$vod_candidate/videos', download=False)
-        if info and 'entries' in info and list(info['entries']):
-            print('HAS_VODS')
+    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "playlistend": 1}) as ydl:
+        info = ydl.extract_info("https://twitch.tv/" + sys.argv[1] + "/videos", download=False)
+        if info and "entries" in info and list(info["entries"]):
+            print("HAS_VODS")
         else:
-            print('NO_VODS')
+            print("NO_VODS")
 except Exception as e:
-    print(f'ERROR:{e}')
-" 2>/dev/null) || RESULT="ERROR"
+    print(f"ERROR:{e}")
+' "$vod_candidate" 2>/dev/null) || RESULT="ERROR"
 
     if [ "$RESULT" = "HAS_VODS" ]; then
       echo "has VODs!"
@@ -432,8 +458,6 @@ if [ -z "$VOD_CHANNEL" ]; then
   if [ "$ANY_PROBE_OK" = false ]; then
     echo ""
     echo "WARN: All VOD probes failed with errors. Skipping VOD phase."
-    echo "--- Server logs ---"
-    $DC -f "$COMPOSE_FILE" logs server 2>&1 | tail -30
   else
     echo ""
     echo "SKIP: No channels with VODs found among candidates."
@@ -449,8 +473,8 @@ else
     vod_limit: 1
 EOF
 
-  echo "--- Starting client for VOD download (channel: $VOD_CHANNEL) ---"
-  start_client
+  echo "--- Starting StreamDL for VOD download (channel: $VOD_CHANNEL) ---"
+  start_streamdl
 
   VOD_ELAPSED=0
   VOD_TIMEOUT="${VOD_TIMEOUT:-180}"
@@ -473,11 +497,8 @@ EOF
   if [ -z "$VOD_FILE" ] && [ -z "$VOD_PROGRESS" ]; then
     echo "WARN: No VOD download activity found after ${VOD_TIMEOUT}s"
     echo ""
-    echo "--- Client logs ---"
-    $DC -f "$COMPOSE_FILE" logs client 2>&1 | tail -30
-    echo ""
-    echo "--- Server logs ---"
-    $DC -f "$COMPOSE_FILE" logs server 2>&1 | tail -30
+    echo "--- StreamDL logs ---"
+    $DC -f "$COMPOSE_FILE" logs streamdl 2>&1 | tail -30
     FAILED=1
   else
     if [ -n "$VOD_FILE" ]; then
