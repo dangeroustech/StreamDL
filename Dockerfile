@@ -42,7 +42,8 @@ COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    STREAMDL_CONFIG=/app/config/config.yml
 
 COPY --from=build /app/.venv /app/.venv
 

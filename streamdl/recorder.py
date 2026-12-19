@@ -43,6 +43,7 @@ from .twitch_pipe import (
 
 if TYPE_CHECKING:
     from .runtime import Runtime
+    from .settings import Settings
     from .vod_db import VodDB
 
 log = logging.getLogger(__name__)
@@ -689,6 +690,28 @@ async def _wait_for_live(
                 await rt.sleep(delay)
     finally:
         rt.progress.set_status(key, "")
+
+
+def existing_vod_ids(settings: Settings, user: str) -> set[str]:
+    """Find Twitch MP4s by channel and ID, even if the title has changed."""
+    prefix = f"{user}_vod_".lower()
+    found = set()
+    for root in {settings.vod_out_dir, settings.vod_move_dir}:
+        directory = os.path.join(root, user) if settings.subfolder else root
+        try:
+            entries = os.scandir(directory or ".")
+        except FileNotFoundError:
+            # A channel may not have its own folder yet. Don't treat a missing
+            # download mount as an empty library.
+            if settings.subfolder and os.path.isdir(root or "."):
+                continue
+            raise
+        with entries:
+            for entry in entries:
+                name = entry.name.lower()
+                if name.startswith(prefix) and name.endswith(".mp4"):
+                    found.add(name[len(prefix) : -4].partition("_")[0])
+    return found
 
 
 async def record_vod(

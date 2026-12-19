@@ -20,7 +20,7 @@ chown "${PUID}:${PGID}" /app/dl /app/out /app/data 2>/dev/null || \
   echo "Could not change ownership on /app/dl, /app/out, or /app/data"
 chown -R "${PUID}:${PGID}" /home/streamdl 2>/dev/null || true
 
-set -- -config /app/config/config.yml -out /app/dl -move /app/out \
+set -- -config "${STREAMDL_CONFIG:-/app/config/config.yml}" -out /app/dl -move /app/out \
   -time "${TICK_TIME:-60}" -log-level "${LOG_LEVEL:-info}" -log-dest "${LOG_DEST:-file}" \
   -data /app/data
 if [ -n "${LOG_FILE:-}" ]; then

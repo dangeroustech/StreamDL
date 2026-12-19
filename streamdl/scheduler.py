@@ -12,8 +12,8 @@ from typing import Any
 
 from .config import Channel, ConfigLoader, Site
 from .progress import Activity, log_active_download_summary
-from .recorder import mark_vod_failed, record_live, record_vod
-from .resolver import RateLimited, ResolverError, StreamURLs
+from .recorder import existing_vod_ids, mark_vod_failed, record_live, record_vod
+from .resolver import RateLimited, ResolverError, StreamURLs, VodInfo
 from .runtime import Runtime
 from .vod_db import VodDB
 
@@ -201,6 +201,7 @@ class Scheduler:
             rt.notices.warn(channel.name, f"GetVods failed: {error}")
             return
 
+        retry = await self._missing_vods(db, site, channel, vods)
         stale = max(2 * rt.settings.tick_seconds, MIN_STALE_SECONDS)
         for vod in vods:
             if vod.id in rt.active_vods:
@@ -210,10 +211,20 @@ class Scheduler:
                 log.debug("VOD %s is already being downloaded, skipping", vod.id)
                 continue
             try:
-                claimed = db.claim(vod.id, channel.name, site.site, vod.title, stale)
+                claimed = db.claim(
+                    vod.id,
+                    channel.name,
+                    site.site,
+                    vod.title,
+                    stale,
+                    redownload=retry is not None and vod.id in retry,
+                )
             except sqlite3.Error as e:
                 log.error("Error claiming VOD %s: %s", vod.id, e)
+                retry = None  # Keep any request for a later round.
                 continue
+            if retry is not None:
+                retry.discard(vod.id)
             if not claimed:
                 log.debug("VOD %s already completed or in progress, skipping", vod.id)
                 continue
@@ -240,6 +251,37 @@ class Scheduler:
                 ),
                 name=f"vod:{vod.id}",
             )
+
+        if retry is not None:
+            try:
+                db.finish_redownload(site.site, channel.name)
+                log.info("Finished missing VOD check for %s", channel.name)
+            except sqlite3.Error as e:
+                log.error("Cannot clear VOD request for %s: %s", channel.name, e)
+
+    async def _missing_vods(
+        self, db: VodDB, site: Site, channel: Channel, vods: list[VodInfo]
+    ) -> set[str] | None:
+        """None leaves requests untouched. An empty set completes a no-op check."""
+        try:
+            if not db.redownload_requested(site.site, channel.name):
+                return None
+            # Snapshot completed jobs before yielding to the filesystem scan.
+            # A job that finishes during the scan must not start a second time.
+            completed = {
+                v.id
+                for v in vods
+                if v.id not in self.rt.active_vods and db.status(v.id) == "completed"
+            }
+            if not completed:
+                return set()
+            present = await asyncio.to_thread(
+                existing_vod_ids, self.rt.settings, channel.name
+            )
+            return {vid for vid in completed if vid.lower() not in present}
+        except (OSError, sqlite3.Error) as e:
+            log.error("Cannot check missing VODs for %s: %s", channel.name, e)
+            return None
 
     def _vod_database(self) -> VodDB | None:
         """Open the VOD database the first time a VOD channel is checked."""
