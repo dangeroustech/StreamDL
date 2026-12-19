@@ -137,13 +137,23 @@ docker compose exec streamdl status
 
 Use the service name from your Compose file in place of `streamdl` if you renamed it. For a single snapshot in a script, run `docker compose exec -T streamdl status --once`.
 
-With [just](https://just.systems/) installed, run `just` or `just status` from the project directory. Use `just status --once` for a snapshot. In a TrueNAS app shell, run `status` directly.
+In a TrueNAS app shell, run `status` directly.
 
 The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress bars and estimated time remaining appear when enough information is available.
 
 Live recordings are green, VODs cyan, retries and reconnections yellow, and file joins magenta. Each state also has a text label. Set `NO_COLOR=1` in the environment running the command to disable colour. Piped output and `--once` print a single plain-text snapshot.
 
 The command reads `/status` over the container's loopback interface. No host port needs to be published. Anyone with local access to that interface can see channel names, VOD IDs and progress.
+
+#### Using just on the Docker host
+
+If you installed with Compose without cloning the repository, copy the bundled `justfile` from the container into your Compose directory once. Replace `streamdl` with `client` if you kept the v3 service name. Skip the copy if you already have a `justfile` you want to keep.
+
+```shell
+docker compose cp streamdl:/app/justfile ./justfile
+```
+
+With [just](https://just.systems/) installed on the host, run `just` or `just status` from that directory. Use `just status --once` for a snapshot. The recipe looks for `streamdl` first, then `client`.
 
 ### Logging
 
