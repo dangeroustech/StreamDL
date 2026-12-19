@@ -47,12 +47,12 @@ PY
 
   # The installed status command must work without root or a published port.
   IFS=, read -r uid gid _ <<< "$expected"
-  snapshot=$(docker exec --user "$uid:$gid" "$container" streamdl status --once)
+  snapshot=$(docker exec --user "$uid:$gid" "$container" status --once)
   if [[ -z "$snapshot" || "$snapshot" == *$'\033'* ]]; then
     echo "Expected a plain-text status snapshot, got: $snapshot" >&2
     exit 1
   fi
-  echo "PASS: streamdl status --once as $uid:$gid"
+  echo "PASS: status --once as $uid:$gid"
 )
 
 check_user 1000,1000

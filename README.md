@@ -132,10 +132,12 @@ On TrueNAS / Kubernetes-style apps, map the same device and supplemental groups 
 Open the read-only dashboard in the running container. It refreshes every second. Press Ctrl+C to exit while recordings continue.
 
 ```shell
-docker compose exec streamdl streamdl status
+docker compose exec streamdl status
 ```
 
-The first `streamdl` is the Compose service name. In a TrueNAS app shell, run `streamdl status` directly. For a single snapshot in a script, use `docker compose exec -T streamdl streamdl status --once`.
+Use the service name from your Compose file in place of `streamdl` if you renamed it. For a single snapshot in a script, run `docker compose exec -T streamdl status --once`.
+
+With [just](https://just.systems/) installed, run `just` or `just status` from the project directory. Use `just status --once` for a snapshot. In a TrueNAS app shell, run `status` directly.
 
 The dashboard shows active live recordings and VOD downloads. VOD progress and remaining time appear when enough information is available. Piped or redirected output prints once.
 

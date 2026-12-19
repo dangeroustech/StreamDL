@@ -47,6 +47,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=build /app/.venv /app/.venv
 
 COPY entrypoint.sh /app/entrypoint.sh
+COPY --chmod=755 status.sh /usr/local/bin/status
 RUN chmod +x /app/entrypoint.sh && \
     ln -s /app/.venv/bin/streamdl /usr/local/bin/streamdl
 
