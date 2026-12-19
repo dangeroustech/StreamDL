@@ -47,6 +47,8 @@ PY
 
   # The installed status command must work without root or a published port.
   IFS=, read -r uid gid _ <<< "$expected"
+  docker exec --user "$uid:$gid" "$container" cat /app/justfile | \
+    cmp - "$(dirname "${BASH_SOURCE[0]}")/../../justfile"
   snapshot=$(docker exec --user "$uid:$gid" "$container" status --once)
   if [[ -z "$snapshot" || "$snapshot" == *$'\033'* ]]; then
     echo "Expected a plain-text status snapshot, got: $snapshot" >&2
