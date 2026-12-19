@@ -45,6 +45,10 @@ StreamDL runs as a single container, `dangeroustech/streamdl:client_stable`.
 
 Copy `docker-compose.yml.example` to `docker-compose.yml`, adjust the volumes and `.env`, and run `docker compose up -d`. The container answers health checks on port 8080 (`/health`).
 
+### TrueNAS
+
+Follow the [TrueNAS Custom App guide](truenas/README.md) to install StreamDL with **Install via YAML**. The example uses host dataset paths and keeps the settings in the app's YAML.
+
 ### Upgrading from v3
 
 v4 replaces the separate `server` and `client` containers with one container. Your config, environment variables, folders and VOD database carry over (the two gRPC variables become unused).
@@ -80,9 +84,8 @@ StreamDL containers drop privileges at runtime by switching to a non-root user:
 When using Docker, be aware of the following:
 
 - It's recommended to create the download directories **before** running the container
-- All directories mounted in Docker will have their permissions updated to match the container's user (PUID/PGID)
-  - Provided the user has write permissions to the directory
-- If you don't want your existing directory permissions changed, mount a subdirectory instead
+- The entrypoint tries to change ownership of `/app/dl`, `/app/out` and `/app/data` to PUID/PGID. Mount dedicated directories and give that user write access if your storage prevents ownership changes.
+- The runtime user needs read access to `/app/config/config.yml`. The configuration directory can be mounted read-only.
 - Files and folders the container writes are owned by PUID/PGID; see [Understanding UMASK](#understanding-umask) for their permissions
 
 Example directory setup before launching:

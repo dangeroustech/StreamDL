@@ -17,7 +17,7 @@ Use the TrueNAS `apps` account (check `id apps` in the TrueNAS shell for UID and
 
 Leave Compose `user` unset. The image starts as root, tries to change ownership of the three writable directories, then runs StreamDL as `PUID` and `PGID`.
 
-In the TrueNAS shell or through a file share, save this [channel list](../config/config.yml.example) as `/mnt/tank/streamdl/config/config.yml`. Replace `day9tv` with your Twitch channel. StreamDL rereads the file each cycle.
+In the TrueNAS shell or through a file share, save the YAML below as `/mnt/tank/streamdl/config/config.yml`. Replace `day9tv` with your Twitch channel. StreamDL rereads the file each cycle. See the [full configuration example](../config/config.yml.example) for additional channels and VOD downloads.
 
 ```yaml
 - site: twitch.tv
