@@ -160,7 +160,7 @@ def _get(url, timeout):
     raise AssertionError(f"{url} never answered")
 
 
-def test_runs_serves_health_and_stops_on_sigterm(tmp_path):
+def test_runs_serves_health_and_status_and_stops_on_sigterm(tmp_path, capsys):
     config = tmp_path / "config.yml"
     config.write_text("[]\n")
     proc = subprocess.Popen(
@@ -181,6 +181,8 @@ def test_runs_serves_health_and_stops_on_sigterm(tmp_path):
     )
     try:
         assert _get("http://127.0.0.1:8080/health", 20) == "OK"
+        assert main(["status", "--once"]) == 0
+        assert capsys.readouterr().out == "No active downloads.\n"
         proc.send_signal(signal.SIGTERM)
         output, _ = proc.communicate(timeout=15)
     finally:

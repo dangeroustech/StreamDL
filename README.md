@@ -45,6 +45,10 @@ StreamDL runs as a single container, `dangeroustech/streamdl:client_stable`.
 
 Copy `docker-compose.yml.example` to `docker-compose.yml`, adjust the volumes and `.env`, and run `docker compose up -d`. The container answers health checks on port 8080 (`/health`).
 
+### TrueNAS
+
+Follow the [TrueNAS Custom App guide](truenas/README.md) to install StreamDL with **Install via YAML**. The example uses host dataset paths and keeps the settings in the app's YAML.
+
 ### Upgrading from v3
 
 v4 replaces the separate `server` and `client` containers with one container. Your config, environment variables, folders and VOD database carry over (the two gRPC variables become unused).
@@ -80,9 +84,8 @@ StreamDL containers drop privileges at runtime by switching to a non-root user:
 When using Docker, be aware of the following:
 
 - It's recommended to create the download directories **before** running the container
-- All directories mounted in Docker will have their permissions updated to match the container's user (PUID/PGID)
-  - Provided the user has write permissions to the directory
-- If you don't want your existing directory permissions changed, mount a subdirectory instead
+- The entrypoint tries to change ownership of `/app/dl`, `/app/out` and `/app/data` to PUID/PGID. Mount dedicated directories and give that user write access if your storage prevents ownership changes.
+- The runtime user needs read access to `/app/config/config.yml`. The configuration directory can be mounted read-only.
 - Files and folders the container writes are owned by PUID/PGID; see [Understanding UMASK](#understanding-umask) for their permissions
 
 Example directory setup before launching:
@@ -124,6 +127,24 @@ group_add:
 
 On TrueNAS / Kubernetes-style apps, map the same device and supplemental groups through the UI or runtime equivalent of Docker `devices` + `group_add`.
 
+### Watching downloads
+
+Open the read-only dashboard in the running container. It refreshes every second. Press Ctrl+C to exit while recordings continue.
+
+```shell
+docker compose exec streamdl status
+```
+
+Use the service name from your Compose file in place of `streamdl` if you renamed it. For a single snapshot in a script, run `docker compose exec -T streamdl status --once`.
+
+With [just](https://just.systems/) installed, run `just` or `just status` from the project directory. Use `just status --once` for a snapshot. In a TrueNAS app shell, run `status` directly.
+
+The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress bars and estimated time remaining appear when enough information is available.
+
+Live recordings are green, VODs cyan, retries and reconnections yellow, and file joins magenta. Each state also has a text label. Set `NO_COLOR=1` in the environment running the command to disable colour. Piped output and `--once` print a single plain-text snapshot.
+
+The command reads `/status` over the container's loopback interface. No host port needs to be published. Anyone with local access to that interface can see channel names, VOD IDs and progress.
+
 ### Logging
 
 StreamDL can send full application logs to a file, container stdout, or both:
@@ -157,6 +178,8 @@ cp config/config.yml.example config/config.yml
 # Run StreamDL (uv installs the dependencies into .venv on first run)
 uv run --no-dev streamdl -config ./config/config.yml -out ./downloads/incomplete -move ./downloads/complete -data ./data -time 300
 ```
+
+In another terminal on the same host, run `uv run --no-dev streamdl status` to [watch downloads](#watching-downloads).
 
 ## Config File
 
