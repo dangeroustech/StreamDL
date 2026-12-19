@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-| Version     | Supported          |
-| ----------- | ------------------ |
-| >= 3.3.0    | :white_check_mark: |
-| 3.0.0-3.2.x | :warning:          |
-| < 3.0.0     | :x:                |
+Security fixes ship in the latest v4 release. Use the `client_stable` image
+and pull updates regularly.
+
+The v3 client and server images are frozen at v3.9.1. For v3 and earlier,
+[upgrade to the single v4 container](README.md#upgrading-from-v3).
 
 ## Reporting a Vulnerability
 

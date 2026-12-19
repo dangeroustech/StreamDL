@@ -22,6 +22,13 @@ RUN uv sync --frozen --no-dev --no-install-project --no-editable --no-cache
 COPY streamdl ./streamdl
 RUN uv sync --frozen --no-dev --no-editable --no-cache
 
+# A release must install the version advertised by its Docker tag.
+ARG RELEASE_TAG
+RUN if [ -n "$RELEASE_TAG" ]; then \
+      installed=$(.venv/bin/python -c 'from importlib.metadata import version; print(version("streamdl"))') && \
+      echo "Checking StreamDL $installed against $RELEASE_TAG" && test "v$installed" = "$RELEASE_TAG"; \
+    fi
+
 FROM python:3.14-slim-trixie
 
 # gosu drops to PUID/PGID; tini reaps orphaned post-script children as PID 1;
