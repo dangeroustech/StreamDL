@@ -139,7 +139,9 @@ Use the service name from your Compose file in place of `streamdl` if you rename
 
 With [just](https://just.systems/) installed, run `just` or `just status` from the project directory. Use `just status --once` for a snapshot. In a TrueNAS app shell, run `status` directly.
 
-The dashboard shows active live recordings and VOD downloads. VOD progress and remaining time appear when enough information is available. Piped or redirected output prints once.
+The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress bars and estimated time remaining appear when enough information is available.
+
+Live recordings are green, VODs cyan, retries and reconnections yellow, and file joins magenta. Each state also has a text label. Set `NO_COLOR=1` in the environment running the command to disable colour. Piped output and `--once` print a single plain-text snapshot.
 
 The command reads `/status` over the container's loopback interface. No host port needs to be published. Anyone with local access to that interface can see channel names, VOD IDs and progress.
 
