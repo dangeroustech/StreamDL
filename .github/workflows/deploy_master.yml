@@ -12,6 +12,8 @@ jobs:
   Changelog_Release:
     name: Changelog Release
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.changelog.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -21,21 +23,27 @@ jobs:
           node-version: "24"
           check-latest: true
 
-      - name: Install Changelog NPM Package
-        run: npm install conventional-changelog-conventionalcommits
+      - name: Install changelog dependencies
+        run: npm ci
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.5"
+          python-version: "3.14"
 
       - name: Changelog
         uses: TriPSs/conventional-changelog-action@v6
         id: changelog
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          git-message: "chore(release)🤖: {version} [skip ci]"
+          git-message: "chore(release)🤖: {version}"
           output-file: CHANGELOG.md
           tag-prefix: v
           fallback-version: 2.1.1
           release-count: 0 # preserve all versions in changelog
           version-file: pyproject.toml
           version-path: project.version
+          pre-commit: .github/scripts/lock-release.cjs
           config-file-path: ./.changelog.config.js
           skip-on-empty: false # otherwise we don't publish fixes
 
@@ -53,17 +61,12 @@ jobs:
     name: Docker
     runs-on: ubuntu-latest
     needs: Changelog_Release
+    if: needs.Changelog_Release.outputs.tag != ''
     steps:
-      - name: Checkout
+      - name: Check out the release tag
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-
-      - name: Get Tag
-        id: tag
-        uses: WyriHaximus/github-action-get-previous-tag@v2
-        with:
-          fallback: 1.0.0
+          ref: refs/tags/${{ needs.Changelog_Release.outputs.tag }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -72,7 +75,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Login to DockerHub
-        uses: docker/login-action@v4.7.0
+        uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -86,11 +89,12 @@ jobs:
           context: .
           file: Dockerfile
           platforms: linux/amd64, linux/arm64
+          build-args: RELEASE_TAG=${{ needs.Changelog_Release.outputs.tag }}
           push: true
           tags: |
             dangeroustech/streamdl:client_latest
             dangeroustech/streamdl:client_stable
-            dangeroustech/streamdl:client_${{ steps.tag.outputs.tag }}
+            dangeroustech/streamdl:client_${{ needs.Changelog_Release.outputs.tag }}
 
       - name: Snyk Scan
         id: snyk_scan
@@ -108,7 +112,7 @@ jobs:
             --sarif
 
       - name: Upload result to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@v4.39.1
+        uses: github/codeql-action/upload-sarif@v4.39.7
         continue-on-error: true
         with:
           sarif_file: snyk.sarif

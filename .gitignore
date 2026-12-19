@@ -24,3 +24,7 @@ docker-compose.yml
 test/
 .dccache
 docs/
+
+# Local dependencies
+node_modules/
+.venv/
