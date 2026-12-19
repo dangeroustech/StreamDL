@@ -220,6 +220,10 @@ chmod +x "$HOOKS_DIR/post_hook.sh"
 echo "--- Building the StreamDL image ---"
 $DC -f "$COMPOSE_FILE" build streamdl
 
+echo "--- Checking runtime user and supplementary groups ---"
+echo '[]' > "$CONFIG_DIR/config.yml"
+"$SCRIPT_DIR/test_runtime_user.sh" "$IMAGE" "$CONFIG_DIR/config.yml"
+
 echo ""
 echo "--- Probing for a live Twitch stream ---"
 
