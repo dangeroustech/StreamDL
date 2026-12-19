@@ -1,3 +1,11 @@
+### [4.0.2](https://github.com/dangeroustech/StreamDL/compare/v4.0.1...v4.0.2) (2026-12-19)
+
+
+### 🐛 Bug Fixes
+
+* **ci:** write Snyk container reports to the SARIF upload path ([9792dce](https://github.com/dangeroustech/StreamDL/commit/9792dcec831c5daa4ad827f2af933599e65c3f05))
+* **docker:** replace gosu with setpriv and preserve supplementary device groups ([13f90cf](https://github.com/dangeroustech/StreamDL/commit/13f90cf1fffc5dd598ca8419624dc0e66e3ea883))
+
 ### [4.0.1](https://github.com/dangeroustech/StreamDL/compare/v4.0.0...v4.0.1) (2026-12-19)
 
 
