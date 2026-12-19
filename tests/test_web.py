@@ -5,7 +5,7 @@ import socket
 
 from fastapi.testclient import TestClient
 
-from streamdl.progress import DownloadKind, ProgressSample, ProgressStore
+from streamdl.progress import Activity, DownloadKind, ProgressSample, ProgressStore
 from streamdl.web import WebServer, create_app
 
 
@@ -124,3 +124,33 @@ def test_status_returns_only_current_display_fields():
     )
     row = client.get("/status").json()[0]
     assert row["channel"] == row["vod_id"] == "?"
+
+
+async def test_scheduler_activity_is_opt_in_and_sanitized():
+    store = ProgressStore()
+    client = TestClient(
+        create_app(store), base_url="http://127.0.0.1:8080", client=("127.0.0.1", 1234)
+    )
+    url = "/status?activity=true"
+    with store.checking(
+        Activity("queued", "https://example.org/?token=secret", "bad\x1b[2J")
+    ):
+        assert client.get("/status").json() == []
+        response = client.get(url)
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.json() == {
+            "downloads": [],
+            "activity": {"phase": "queued", "channel": "?", "vod_id": "?"},
+            "next_check_seconds": None,
+        }
+        assert (
+            client.get(url, headers={"Forwarded": "for=127.0.0.1"}).status_code == 404
+        )
+
+    store.start("key", channel="alice", kind=DownloadKind.LIVE, title="secret")
+    store.next_check_at = asyncio.get_running_loop().time() + 30
+    snapshot = client.get(url).json()
+    assert snapshot["activity"] is None
+    assert 0 < snapshot["next_check_seconds"] <= 30
+    assert snapshot["downloads"] == client.get("/status").json()
+    assert "secret" not in str(snapshot)

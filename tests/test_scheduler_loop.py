@@ -22,19 +22,19 @@ def scheduler(rt, text):
 async def test_stops_promptly_while_waiting_for_the_next_round(make_runtime):
     rt = make_runtime(tick_seconds=3600)
     sched = scheduler(rt, "[]\n")
-    round_done = asyncio.Event()
-    run_round = sched.run_round
-
-    async def tracked_round():
-        await run_round()
-        round_done.set()
-
-    sched.run_round = tracked_round
     stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    started = loop.time()
     task = asyncio.create_task(sched.run(stop))
-    await asyncio.wait_for(round_done.wait(), 1)
-    stop.set()
-    await asyncio.wait_for(task, 1)
+    try:
+        async with asyncio.timeout(1):
+            while rt.progress.next_check_at is None:
+                await asyncio.sleep(0)
+        assert started + 3600 <= rt.progress.next_check_at <= loop.time() + 3600
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 1)
+    assert rt.progress.next_check_at is None
 
 
 async def test_stops_a_round_in_progress(make_runtime):
@@ -73,6 +73,7 @@ async def test_cancelling_run_cancels_the_round_in_progress(make_runtime):
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
+    assert rt.progress.activity is None
     assert cancelled.is_set()
     assert task.cancelled()
 

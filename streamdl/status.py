@@ -11,22 +11,18 @@ import unicodedata
 from contextlib import closing, suppress
 from http.client import HTTPConnection, HTTPException
 
-from pydantic import TypeAdapter
-
-from .progress import DownloadKind, format_bytes, format_duration_short
-from .web import DEFAULT_PORT, StatusRow
-
-_SNAPSHOT = TypeAdapter(list[StatusRow])
+from .progress import Activity, DownloadKind, format_bytes, format_duration_short
+from .web import DEFAULT_PORT, StatusRow, StatusSnapshot
 
 
-def _fetch_status() -> list[StatusRow]:
+def _fetch_status() -> StatusSnapshot:
     # A direct connection ignores proxy settings and never follows redirects.
     with closing(HTTPConnection("127.0.0.1", DEFAULT_PORT, timeout=3)) as conn:
-        conn.request("GET", "/status")
+        conn.request("GET", "/status?activity=true")
         response = conn.getresponse()
         if response.status != 200:
             raise HTTPException()
-        return _SNAPSHOT.validate_json(response.read(1024 * 1024))
+        return StatusSnapshot.model_validate_json(response.read(1024 * 1024))
 
 
 def _progress(row: StatusRow) -> str:
@@ -86,7 +82,36 @@ def _compact_row(row: tuple[str, ...], columns: int) -> str:
     )
 
 
-def render_status(downloads: list[StatusRow], columns: int | None = None) -> str:
+def _activity_line(activity: Activity, columns: int | None) -> str:
+    phase = {
+        "checking": "Checking channels",
+        "fetching": "Fetching VODs",
+        "queued": "Queued",
+    }[activity.phase]
+    name = activity.channel
+    if activity.vod_id:
+        name += f" #{activity.vod_id}"
+    if columns is None:
+        return f"{phase}  {name}"
+    available = columns - len(phase) - 2
+    if available < 9:
+        return phase + "\n" + _label(name, max(9, columns))
+    return f"{phase}  {_label(name, available)}"
+
+
+def render_status(
+    downloads: list[StatusRow],
+    columns: int | None = None,
+    *,
+    activity: Activity | None = None,
+) -> str:
+    if activity:
+        line = _activity_line(activity, columns)
+        return line + "\n" + _download_table(downloads, columns) if downloads else line
+    return _download_table(downloads, columns)
+
+
+def _download_table(downloads: list[StatusRow], columns: int | None) -> str:
     if not downloads:
         return "No active downloads."
 
@@ -120,7 +145,12 @@ def _bar(percent: float, width: int) -> str:
 
 
 def render_dashboard(
-    downloads: list[StatusRow], columns: int, *, color: bool = True
+    downloads: list[StatusRow],
+    columns: int,
+    *,
+    color: bool = True,
+    activity: Activity | None = None,
+    next_check_seconds: int | None = None,
 ) -> str:
     """Render a live terminal frame. Keep the script-friendly snapshot separate."""
 
@@ -146,8 +176,17 @@ def render_dashboard(
     if len(summary) > columns:
         summary = " · ".join(counts + [total])
     lines = [heading, paint(textwrap.fill(summary, width=max(1, columns)), "1"), ""]
+    if activity:
+        lines.append(paint(_activity_line(activity, columns), "33"))
+    elif next_check_seconds is not None:
+        wait = f"Next check in {format_duration_short(next_check_seconds)}"
+        lines.append(paint(textwrap.fill(wait, width=max(1, columns)), "2"))
     if not downloads:
-        return "\n".join([*lines, "No active downloads."])
+        if not activity and next_check_seconds is None:
+            lines.append("No active downloads.")
+        return "\n".join(lines)
+    if lines[-1]:
+        lines.append("")
 
     rows = [_fields(d) for d in downloads]
     # Measure before applying ANSI styles so colour never shifts the columns.
@@ -203,7 +242,7 @@ def show_status(*, once: bool) -> int:
     try:
         while True:
             try:
-                downloads = _fetch_status()
+                snapshot = _fetch_status()
             except OSError, HTTPException, ValueError:
                 print(
                     "Cannot read StreamDL status. Is StreamDL running locally?",
@@ -212,16 +251,29 @@ def show_status(*, once: bool) -> int:
                 return 1
             if not refresh:
                 columns = shutil.get_terminal_size().columns if terminal else None
-                print(render_status(downloads, columns), flush=True)
+                print(
+                    render_status(
+                        snapshot.downloads, columns, activity=snapshot.activity
+                    ),
+                    flush=True,
+                )
                 return 0
             columns = shutil.get_terminal_size().columns
-            frame = render_dashboard(downloads, columns, color=color)
+            frame = render_dashboard(
+                snapshot.downloads,
+                columns,
+                color=color,
+                activity=snapshot.activity,
+                next_check_seconds=snapshot.next_check_seconds,
+            )
             if not frame.isascii():
                 try:
                     frame.encode(sys.stdout.encoding or "utf-8")
                 except UnicodeEncodeError:
                     frame = (
-                        render_status(downloads, columns)
+                        render_status(
+                            snapshot.downloads, columns, activity=snapshot.activity
+                        )
                         .encode("ascii", "replace")
                         .decode()
                     )

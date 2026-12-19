@@ -139,3 +139,27 @@ def test_loader_keeps_last_good_config(tmp_path, caplog):
 
     path.write_text("- site: kick.com\n  channels: []\n")
     assert loader.reload()[0].site == "kick.com"
+
+
+@pytest.mark.parametrize(
+    "fields, live, vod",
+    [
+        ("", True, False),
+        (", vod: false", True, False),
+        (", vod: true", False, True),
+        (", live: true, vod: true", True, True),
+        (", live: false, vod: true", False, True),
+        (", live: false", False, False),
+        (", live: null, vod: true", False, True),
+    ],
+)
+def test_channel_modes(fields, live, vod):
+    (site,) = parse_config(f"- site: twitch.tv\n  channels: [{{name: alice{fields}}}]")
+    (channel,) = site.channels
+    assert channel.check_live is live
+    assert channel.vod is vod
+
+
+def test_invalid_live_flag():
+    with pytest.raises(ConfigError):
+        parse_config("- site: twitch.tv\n  channels: [{name: alice, live: invalid}]")

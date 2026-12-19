@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from .config import Channel, ConfigLoader, Site
-from .progress import log_active_download_summary
+from .progress import Activity, log_active_download_summary
 from .recorder import mark_vod_failed, record_live, record_vod
 from .resolver import RateLimited, ResolverError, StreamURLs
 from .runtime import Runtime
@@ -52,11 +52,15 @@ class Scheduler:
                 started = loop.time()
                 if not await self._run_round_until(stop):
                     break
-                delay = max(0.0, started + self.rt.settings.tick_seconds - loop.time())
+                deadline = started + self.rt.settings.tick_seconds
+                self.rt.progress.next_check_at = deadline
+                delay = max(0.0, deadline - loop.time())
                 try:
                     await asyncio.wait_for(stop.wait(), delay)
                 except TimeoutError:
                     pass
+                finally:
+                    self.rt.progress.next_check_at = None
         finally:
             await self.shutdown()
 
@@ -118,12 +122,15 @@ class Scheduler:
                     channel.quality,
                     str(channel.vod).lower(),
                 )
+                if channel.check_live:
+                    if channel.name in rt.active:
+                        log.debug("%s is already being recorded", channel.name)
+                    else:
+                        with rt.progress.checking(Activity("checking", channel.name)):
+                            await self._check_live(site, channel)
                 if channel.vod:
-                    await self._check_vods(site, channel)
-                elif channel.name in rt.active:
-                    log.debug("%s is already being recorded", channel.name)
-                else:
-                    await self._check_live(site, channel)
+                    with rt.progress.checking(Activity("fetching", channel.name)):
+                        await self._check_vods(site, channel)
         log.info("Currently Live Users: %s", ", ".join(sorted(rt.active)))
         log_active_download_summary(rt.progress)
         rt.notices.flush(rt.settings.tick_seconds)
@@ -210,6 +217,8 @@ class Scheduler:
             if not claimed:
                 log.debug("VOD %s already completed or in progress, skipping", vod.id)
                 continue
+            # Only show a queue entry after SQLite has accepted the claim.
+            rt.progress.activity = Activity("queued", channel.name, vod.id)
             log.info("VOD to download for %s: %s (%s)", channel.name, vod.title, vod.id)
             # If the round is cancelled during this lookup (shutdown), the claim stays
             # 'downloading' until the stale cutoff lets a later run retry it, as in v3.
