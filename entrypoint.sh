@@ -29,4 +29,21 @@ fi
 
 export HOME=/home/streamdl
 export XDG_CACHE_HOME=/home/streamdl/.cache
-exec gosu "${PUID}:${PGID}" /app/.venv/bin/python -m streamdl "$@"
+
+# Keep Docker's group_add device access without inheriting the root group.
+# setpriv requires an explicit group policy when changing the primary GID.
+groups=$(id -G)
+extra_groups=
+for gid in $groups; do
+  case "$gid" in
+    0|"$PGID") continue ;;
+  esac
+  extra_groups="${extra_groups:+$extra_groups,}$gid"
+done
+group_option=--clear-groups
+if [ -n "$extra_groups" ]; then
+  group_option="--groups=$extra_groups"
+fi
+
+exec /usr/bin/setpriv --reuid="$PUID" --regid="$PGID" "$group_option" -- \
+  /app/.venv/bin/python -m streamdl "$@"

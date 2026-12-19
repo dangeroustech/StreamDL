@@ -72,7 +72,7 @@ StreamDL containers drop privileges at runtime by switching to a non-root user:
 
 - **Default Runtime User**: The entrypoint creates/uses a `streamdl` user with UID 1000 and GID 1000 unless `PUID`/`PGID` override them
 - **Runtime User Switching**: Supports dynamic UID/GID switching via `PUID`/`PGID` environment variables
-- **User Tools**: Uses `gosu` to switch to the runtime user and `tini` as PID 1
+- **User Tools**: Uses `setpriv` to switch to the runtime user and `tini` as PID 1
 - **Directory Permissions**: The entrypoint creates the directories it manages at startup
 
 ##### Directory Permissions
@@ -110,7 +110,7 @@ StreamDL can optionally receive the host Intel graphics device so hardware encod
    stat -c '%g' /dev/dri/renderD128
    ```
 3. In `docker-compose.yml`, uncomment the `devices:` / `group_add:` block from `docker-compose.yml.example` and replace the example GIDs with yours.
-4. Keep `PUID`/`PGID` as usual for download file ownership; `group_add` is separate and only grants DRM device access.
+4. Keep `PUID` and `PGID` for download file ownership. StreamDL preserves supplementary groups from `group_add` except GID 0 (root). Add only the groups needed for your devices.
 
 Example (GIDs illustrative only):
 
