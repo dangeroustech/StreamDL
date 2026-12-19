@@ -20,6 +20,31 @@ def test_init_creates_file_and_parents(tmp_path):
     assert path.exists()
 
 
+def test_connection_restricts_schema_features(db):
+    assert db._conn.getconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE)
+    assert not db._conn.getconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA)
+    assert not db._conn.getconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER)
+    assert not db._conn.getconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_VIEW)
+
+
+def test_reopening_database_ignores_existing_triggers(tmp_path):
+    path = str(tmp_path / "streamdl.db")
+    VodDB(path).close()
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TRIGGER auto_complete AFTER INSERT ON downloaded_vods BEGIN "
+        "UPDATE downloaded_vods SET status='completed' WHERE vod_id=NEW.vod_id; END"
+    )
+    conn.close()
+
+    db = VodDB(path)
+    try:
+        assert db.claim("1", "u", "twitch.tv", "Title", STALE)
+        assert db.status("1") == "downloading"
+    finally:
+        db.close()
+
+
 def test_full_lifecycle(db):
     assert db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
     assert not db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
