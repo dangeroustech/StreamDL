@@ -1,3 +1,11 @@
+### [4.1.3](https://github.com/dangeroustech/StreamDL/compare/v4.1.2...v4.1.3) (2026-12-19)
+
+
+### 🐛 Bug Fixes
+
+* **cli:** allow recovery of missing Twitch VODs with streamdl redownload ([d677bdc](https://github.com/dangeroustech/StreamDL/commit/d677bdcf7fbeb712ee5d3bcbe373ef9ec18b8b96))
+* **vod:** preserve restored recordings and recognize Twitch aliases during recovery ([f1b7962](https://github.com/dangeroustech/StreamDL/commit/f1b7962b1354f393c3d0170dc0306318041d7e61))
+
 ### [4.1.2](https://github.com/dangeroustech/StreamDL/compare/v4.1.1...v4.1.2) (2026-12-19)
 
 
