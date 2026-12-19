@@ -1,3 +1,24 @@
+## [4.1.0](https://github.com/dangeroustech/StreamDL/compare/v4.0.3...v4.1.0) (2026-12-19)
+
+
+### 📚 Documentation
+
+* link the TrueNAS setup and clarify bind mount ownership ([#447](https://github.com/dangeroustech/StreamDL/issues/447)) ([8f0359b](https://github.com/dangeroustech/StreamDL/commit/8f0359b422c2b96149b5db8de65ff410387baec2))
+* **truenas:** add a StreamDL v4 Custom App Compose guide ([a65035a](https://github.com/dangeroustech/StreamDL/commit/a65035a1c09b981e9d2337a140f7bd227e475780))
+
+
+### 🤖 CI/CD
+
+* validate the TrueNAS Compose example in Docker checks ([#447](https://github.com/dangeroustech/StreamDL/issues/447)) ([bdf7b9c](https://github.com/dangeroustech/StreamDL/commit/bdf7b9c0a9514ba576a2b661a17ac6dfea100541))
+
+
+### 🎉 New Features
+
+* **cli:** add a Docker status shortcut and just runner ([#552](https://github.com/dangeroustech/StreamDL/issues/552)) ([c380db1](https://github.com/dangeroustech/StreamDL/commit/c380db1d37a3db406008c571145ded47d9f0df02))
+* **cli:** show active downloads with streamdl status ([b796722](https://github.com/dangeroustech/StreamDL/commit/b7967220e403a9c9c88c3c97eacd02e2a74228a1))
+* **cli:** show coloured recording states, active totals and finer VOD progress ([#552](https://github.com/dangeroustech/StreamDL/issues/552)) ([a3c2cb5](https://github.com/dangeroustech/StreamDL/commit/a3c2cb554d4fba8a15284a143a8ebc2b73547e76))
+* **cli:** support narrow terminals and run status by name in Docker ([#552](https://github.com/dangeroustech/StreamDL/issues/552)) ([6a76da2](https://github.com/dangeroustech/StreamDL/commit/6a76da2441fbafc09fcc91b093b08461d28e7742))
+
 ### [4.0.3](https://github.com/dangeroustech/StreamDL/compare/v4.0.2...v4.0.3) (2026-12-19)
 
 
