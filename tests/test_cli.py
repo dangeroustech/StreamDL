@@ -226,7 +226,7 @@ def test_web_server_startup_failure_exits_1(tmp_path):
     config.write_text("[]\n")
     with socket.socket() as blocker:
         blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        blocker.bind(("0.0.0.0", 8080))
+        blocker.bind(("127.0.0.1", 8080))
         blocker.listen()
         result = subprocess.run(
             [

@@ -27,7 +27,7 @@ jobs:
       - name: Set Up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
       - name: Install Deps
-        run: uv sync --all-extras --dev
+        run: uv sync --locked --all-extras --dev
       - name: Run Tests
         run: |
           uv run bandit -ll -c .bandit.yml -r streamdl

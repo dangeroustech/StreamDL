@@ -1,3 +1,173 @@
+## [4.0.0](https://github.com/dangeroustech/StreamDL/compare/v3.9.1...v4.0.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* StreamDL now runs as one container published under the
+client_* tags. The server container and STREAMDL_GRPC_* settings are no
+longer used; config, environment variables, folders and the VOD database
+are unchanged.
+
+### ✍ Chore
+
+* **deps:** apply Dependabot updates on staging ([da212ea](https://github.com/dangeroustech/StreamDL/commit/da212eacc525b0975111a3d1de238922b23e174f))
+* scaffold the streamdl package and add FastAPI, pydantic and ruamel.yaml ([2cb00f4](https://github.com/dangeroustech/StreamDL/commit/2cb00f49631f804c532b73de8b1fa136f1e2965e))
+* tidy the compose and env examples, snyk policy and test workflow timeouts ([c4c8f7c](https://github.com/dangeroustech/StreamDL/commit/c4c8f7cfcf2c73242477fbd090bfa1fe8f1bcf16))
+
+
+### 🏭 Build
+
+* compile the venv to bytecode in the image ([d2a5287](https://github.com/dangeroustech/StreamDL/commit/d2a528717c203285da8d9f7eb8a9831241d7a938))
+
+
+### 🎉 New Features
+
+* add config.yml models with keep-last-good reloading ([2a42a05](https://github.com/dangeroustech/StreamDL/commit/2a42a050425e69bdae49b6f6e177166affe9fd40))
+* add file/stdout/both logging with the stdout progress summary ([9f11653](https://github.com/dangeroustech/StreamDL/commit/9f11653fc22092232c3b7127a6920055fac7076c))
+* add live recording with retries, clean SIGINT shutdown and a fake ffmpeg for tests ([5e03489](https://github.com/dangeroustech/StreamDL/commit/5e03489eab295792e26920003f6710582f170818))
+* add reconnect window settings and an injectable clock ([3f3ed9f](https://github.com/dangeroustech/StreamDL/commit/3f3ed9f91969ff3a27f2dbeea6bfee929bc482ac))
+* add settings and FFMPEG_* option parsing ([f66a968](https://github.com/dangeroustech/StreamDL/commit/f66a968e37425da65911f08d490dcbe1595f7914))
+* add the main loop with clean shutdown and a 10,000-round stack guard ([e425fa8](https://github.com/dangeroustech/StreamDL/commit/e425fa810f852c3095ca9beb2857ad0486e21c28))
+* add the per-round notice buffer ([7f6213c](https://github.com/dangeroustech/StreamDL/commit/7f6213c82c9b00068453e1ecc58d616c7c4acad4))
+* add the scheduler round: live probing with backoff and VOD claiming ([b6ca475](https://github.com/dangeroustech/StreamDL/commit/b6ca4757a4c0107352cbeaf0dae920a8a690ccd1))
+* add the streamdl command with v3-compatible flags and signal handling ([2a3ac76](https://github.com/dangeroustech/StreamDL/commit/2a3ac7610a7a0b518136921727ec0b7e4374d20d))
+* add TWITCH_ADFREE and TWITCH_OAUTH_TOKEN settings and info notices ([d1dcbe4](https://github.com/dangeroustech/StreamDL/commit/d1dcbe4041db68eab9ebfc5303e146d0ce7df6f9))
+* add VOD recording with database status tracking ([aa941c9](https://github.com/dangeroustech/StreamDL/commit/aa941c99d7f251ea93e423343ff9ceb50662e994))
+* build StreamDL as a single image ([81bf671](https://github.com/dangeroustech/StreamDL/commit/81bf67176ba52092299f4f9f92239644130f1e9f))
+* build the streamlink pipe commands and read streamlink's log ([9168bdc](https://github.com/dangeroustech/StreamDL/commit/9168bdcc58d60319fac83fe4656c8306eab899ef))
+* count progress across a recording's parts and show its status ([4e9de1c](https://github.com/dangeroustech/StreamDL/commit/4e9de1ccc2ccf995d7bc9370a89440eff25f2fcb))
+* join recording parts with FFmpeg's concat demuxer ([ebe6de0](https://github.com/dangeroustech/StreamDL/commit/ebe6de031bb27029bcabe2d2cabd5ec1249a4d5d))
+* port ffmpeg argument building, pinned to the v3 command lines ([1c3101f](https://github.com/dangeroustech/StreamDL/commit/1c3101fb1335945201e674d45fa13025964d7819))
+* port ffmpeg progress parsing, the progress store and summaries ([21d7c62](https://github.com/dangeroustech/StreamDL/commit/21d7c627cd79efbc3497a2af4f5e341a35a68246))
+* port stream and VOD resolution with typed errors and lookup timeouts ([4f591cf](https://github.com/dangeroustech/StreamDL/commit/4f591cf275c7c1b494bb76ab07d012edceee3d62))
+* port the post-download hook runner ([77caee4](https://github.com/dangeroustech/StreamDL/commit/77caee4c22877591546b7383fe70db514dec1451))
+* port the SQLite VOD tracking database ([7dd2636](https://github.com/dangeroustech/StreamDL/commit/7dd2636fa6d8f427d403d4e9c7a1662d3c26f46c))
+* port umask-aware directories, cross-device moves and filename cleanup ([7db9dd5](https://github.com/dangeroustech/StreamDL/commit/7db9dd5262b516464ca0fd95e9385fbc0c9653b7))
+* record dropped streams in parts and join them into one file ([2b88a63](https://github.com/dangeroustech/StreamDL/commit/2b88a63f603bd6daa08274c72efcc1096c7d28a4))
+* record Twitch live streams ad-free through streamlink ([04ba82e](https://github.com/dangeroustech/StreamDL/commit/04ba82e1fb392b9267299a341d3ddbdb2c25b89c))
+* replace the Go client and gRPC server with the single Python service ([e94379b](https://github.com/dangeroustech/StreamDL/commit/e94379bfafbaef2b62ef9f0af48028086dcc78ec))
+* run streamlink piped into FFmpeg with a clean shutdown ([b4f793c](https://github.com/dangeroustech/StreamDL/commit/b4f793c4e4a34d394692bfe775e4ef2899939908))
+* send TWITCH_OAUTH_TOKEN with Twitch lookups and drop the no-op reruns option ([665280c](https://github.com/dangeroustech/StreamDL/commit/665280c1950290547ad24aefcb3207807f8f42cb))
+* serve /health from FastAPI in the same event loop ([aedbd5d](https://github.com/dangeroustech/StreamDL/commit/aedbd5d57be136b3537fab71d290ca00842ab4c8))
+* watch a dropped channel for a reconnect window ([7638191](https://github.com/dangeroustech/StreamDL/commit/763819115baf32d976205089e38dde4adea5787e))
+
+
+### 📃 Refactor
+
+* keep the rate-limit backoffs in the scheduler, their only user ([9153015](https://github.com/dangeroustech/StreamDL/commit/9153015a32af0e72a97c380b18b97bea743bfd9e))
+
+
+### 📚 Documentation
+
+* correct the v4 behaviour notes and the bare-metal example ([847ad65](https://github.com/dangeroustech/StreamDL/commit/847ad65ddcaabe6cb49246620b56230472423309))
+* describe reconnect notices, repeated seconds and unreadable parts ([21b498b](https://github.com/dangeroustech/StreamDL/commit/21b498b329c301d400578ab25471aaebb844c416))
+* document the single-container setup and the v3 upgrade ([d6bf5aa](https://github.com/dangeroustech/StreamDL/commit/d6bf5aa3c3e948a829eb21be3236006f86169197))
+* explain ad-free Twitch recording and TWITCH_OAUTH_TOKEN ([beb9f4c](https://github.com/dangeroustech/StreamDL/commit/beb9f4c010c8270ab22ed892a00108e02a4c51fd))
+* explain dropped-stream reconnects, parts and joins ([30782a6](https://github.com/dangeroustech/StreamDL/commit/30782a64e27ad6b2b98c25c98da69b0ad0026a0e))
+* note the unused gRPC variables and upgrading through a compose UI ([985bcd9](https://github.com/dangeroustech/StreamDL/commit/985bcd97536b9c600ea4828d5b808d3e5aa455b7))
+* note where the Twitch token is still used and mark bandit false positives ([baa6790](https://github.com/dangeroustech/StreamDL/commit/baa67901afeb6dc44af2e239860feaeea536cb2a))
+* state the real -out/-move defaults and what UMASK applies to ([cca2c55](https://github.com/dangeroustech/StreamDL/commit/cca2c557decbc27f84588e1eb31ced6a3f333453))
+
+
+### 🧪 Tests
+
+* add a manual live check for reconnects and joins ([b9ea3c4](https://github.com/dangeroustech/StreamDL/commit/b9ea3c4901d255e73b05bb51b9bd7a21f48f00c5))
+* add a throwaway Docker dev container for running tests ([657aa28](https://github.com/dangeroustech/StreamDL/commit/657aa2813f9e088989238bc152c6994ab2c60e5d))
+* capture the v3 client's ffmpeg command lines as fixtures ([7a9a81e](https://github.com/dangeroustech/StreamDL/commit/7a9a81eeee64d39fcac99f30dd5394be82ba8d00))
+* check the reconnect wait releases the site lock and cleans up on cancel ([e2f1b59](https://github.com/dangeroustech/StreamDL/commit/e2f1b59ff8d849dc0dde7612e2102565b26dfe11))
+* harden the integration script's cleanup, channel input and notice wait ([96a8c0d](https://github.com/dangeroustech/StreamDL/commit/96a8c0d9c7fde8ff62f23424a250fe29c2a11b4f))
+* pin the api-header contract with streamlink's Twitch plugin ([8fed5b9](https://github.com/dangeroustech/StreamDL/commit/8fed5b95acbe13ab31a102712a1f32eb817ffde6))
+* quote the marker path in the manual check's hook ([1e25015](https://github.com/dangeroustech/StreamDL/commit/1e250157576e3b211733d2305e01fc68cbdd2ad9))
+* run the integration suite against the single image ([14db5d2](https://github.com/dangeroustech/StreamDL/commit/14db5d2868b481ec28b0916e74df039fb142c825))
+* undo the old server module's logger silencing for streamdl loggers ([ecd2e53](https://github.com/dangeroustech/StreamDL/commit/ecd2e532e65f55f9f93f3518c78ab7b71a33ab9f))
+
+
+### 🐛 Bug Fixes
+
+* answer HEAD on /health like v3's handler did ([2de74b7](https://github.com/dangeroustech/StreamDL/commit/2de74b78257e62bb37421c86249b67deb5cfa853))
+* cancel the in-progress round when the main loop itself is cancelled ([8691f91](https://github.com/dangeroustech/StreamDL/commit/8691f910ad7bf67d01a90e8257495fceb6aa5c0d))
+* close replaced log handlers and only drop the console summary its owner set ([ba2a2de](https://github.com/dangeroustech/StreamDL/commit/ba2a2deb56c9b78f8c210fa82cc7ec5daa28d6bf))
+* exit promptly past hung lookup threads, log unexpected failures and keep the second-signal check independent of stop ([5d67065](https://github.com/dangeroustech/StreamDL/commit/5d670657efa8bdef4e37ae9ce1a12239385ad2d1))
+* find a UserNotLive raised after a failed request ([6514522](https://github.com/dangeroustech/StreamDL/commit/651452275cda1b59a51ad177eab997e695af4d57))
+* finish the move and hook after cancellation, kill ffmpeg on read errors and wait for late hooks ([ec45801](https://github.com/dangeroustech/StreamDL/commit/ec4580109015a6d525f81babee737bdce0c0e5e3))
+* give a lone surviving part the recording's name and keep headroom for joins ([204ef40](https://github.com/dangeroustech/StreamDL/commit/204ef40ac73504ed8eccf452635210abc986be79))
+* harden ffmpeg progress parsing and parse ints like Go's Atoi ([82ebedc](https://github.com/dangeroustech/StreamDL/commit/82ebedcb13c3d0ee6f5e6ae469c45f11c685e408))
+* harden the resolver's thread pool, secret redaction and library patches ([0fb41f9](https://github.com/dangeroustech/StreamDL/commit/0fb41f91747e772be4358c406530a409adfcdc6b))
+* keep join errors inside JoinResult and compare H.264 profiles ([dc712b6](https://github.com/dangeroustech/StreamDL/commit/dc712b6927e359c63f722699649edccf1dab43e5))
+* keep network input options off the streamlink pipe and tighten streamlink log handling ([3669141](https://github.com/dangeroustech/StreamDL/commit/366914119153ab96c27d2884f44fa502f0e94eef))
+* keep unsupported URLs as errors in yt-dlp lookups ([5745b11](https://github.com/dangeroustech/StreamDL/commit/5745b11676de61390ba32ea068e03173d0e1fde9))
+* keep upper-case log level names after streamlink renames them ([cdfb3b9](https://github.com/dangeroustech/StreamDL/commit/cdfb3b94614be1cb094a05f2d83611f24c502227))
+* keep uv out of the image, install StreamDL non-editable and set unbuffered output and the cache dir ([65dcfd4](https://github.com/dangeroustech/StreamDL/commit/65dcfd48ee2311ede9b90d184bf8cdcf23ff79f9))
+* keep VOD ids out of paths and finish the VOD tail after repeat cancels ([39aba83](https://github.com/dangeroustech/StreamDL/commit/39aba83230e846bc3fa35934c0bda6f92cc2757e))
+* keep YAML scalar text in config.yml like yaml.v3 did ([7ceff6d](https://github.com/dangeroustech/StreamDL/commit/7ceff6d5a9e1c19a3a1ec82b2bfb603fe848b554))
+* kill the post_script process group on cancellation and give it /dev/null stdin ([7647e3e](https://github.com/dangeroustech/StreamDL/commit/7647e3e61e5b7c682343e422155d2c8fa890cc63))
+* leave unreadable parts out of the join and move them without the hook ([d9c1ea1](https://github.com/dangeroustech/StreamDL/commit/d9c1ea1606868e1b43c91dd57fe20c4a03508f91))
+* log offline lookups at debug and shorten yt-dlp error notices ([109eb69](https://github.com/dangeroustech/StreamDL/commit/109eb697f5d605d2cc3f6f503b5b37860aab26dc))
+* log Python warnings through StreamDL's handlers and fully undo the active setup on close ([e218514](https://github.com/dangeroustech/StreamDL/commit/e21851405ae92de8895b12c12eeb9f799939be0a))
+* make sanitize_filename total and harden cross-device move cleanup ([0211c77](https://github.com/dangeroustech/StreamDL/commit/0211c777b396c7d11e598bef29084008fa35407f))
+* name the real part numbers when parts don't match ([63d168c](https://github.com/dangeroustech/StreamDL/commit/63d168c42310f95586746eba6ae55e622dc35eda))
+* never re-claim a VOD still downloading in this process, name recording tasks and keep the VOD database open under running recordings ([3f6407e](https://github.com/dangeroustech/StreamDL/commit/3f6407e17e1b52cd0bbb011513695b52a225b525))
+* parse UMASK strictly like Go's ParseInt(s, 8, 32) ([e763464](https://github.com/dangeroustech/StreamDL/commit/e76346404fe5cad485ac06f1631a0b92c72cda77))
+* post one reconnect notice per recording, log each reconnect, and count attempts and parts right ([addb410](https://github.com/dangeroustech/StreamDL/commit/addb41015421835827c1c1340143c261e84cc985))
+* print the vod flag in lowercase in the Checking user line, as v3 did ([514b441](https://github.com/dangeroustech/StreamDL/commit/514b44135fdaa97fcaa97bcb766f600c183d6788))
+* quieten expected streamlink exits and test the recorder's pipe wiring ([38c557c](https://github.com/dangeroustech/StreamDL/commit/38c557c731d4fc67f843bd6adedd1052627863de))
+* redact every token/sig value in ffmpeg log tails without crossing lines ([ba27eef](https://github.com/dangeroustech/StreamDL/commit/ba27eef9e28a54f2a2df36304d590b26116442b9))
+* redact URL secrets regardless of case ([9821ba0](https://github.com/dangeroustech/StreamDL/commit/9821ba084c3677629862199f57b7da111cdfc302))
+* reject non-positive -time and negative -batch, and exit 1 when the web server can't start ([4f81c4e](https://github.com/dangeroustech/StreamDL/commit/4f81c4e0a225236a968e7bfa1823b9c1a3db4e02))
+* reject Twitch tokens with non-ASCII characters and accept quoted values ([34a38a4](https://github.com/dangeroustech/StreamDL/commit/34a38a4327ad3368388d265f0dc0becc058b01c5))
+* rename an unreadable part 1 so the recording keeps its plain name ([2eca03f](https://github.com/dangeroustech/StreamDL/commit/2eca03f4e01e7e438d8174e7caa525cae9afb2e6))
+* rename parts on the loop, tidy unreadable-part messages and number attempts out of the total ([6e385fa](https://github.com/dangeroustech/StreamDL/commit/6e385fae8fe176e656b15370c41699a558519b3c))
+* route other libraries' warnings through StreamDL's log handlers ([3a5c9d4](https://github.com/dangeroustech/StreamDL/commit/3a5c9d4ee452df96006ad19aeacdad78f07f4303))
+* shorten the format-retry extractor error too ([1bdde05](https://github.com/dangeroustech/StreamDL/commit/1bdde053db84ab73e52b00faace1fc629c728b87))
+* sort yt-dlp lookup errors by class and flag, not site text ([6ff904e](https://github.com/dangeroustech/StreamDL/commit/6ff904e15e43776a39cb7ac02adf1863ecf5b35d))
+* stop the streamlink pipe promptly on reader errors and late cancels ([8eb0a79](https://github.com/dangeroustech/StreamDL/commit/8eb0a79318dfbb1ac8d31f58d814588e00e92bc3))
+* stop waiting on finished hooks so shutdown can't spin ([e9e54d0](https://github.com/dangeroustech/StreamDL/commit/e9e54d0717a4b820521c917b2cafdeb2c7aab200))
+* tidy empty parts, guard the join's rename and free space, and retry empty clean exits ([73316ea](https://github.com/dangeroustech/StreamDL/commit/73316ea304ae0fc927341d22aceb9af08417c095))
+* tolerate concurrent creation of the same directory like Go's MkdirAll ([964bda4](https://github.com/dangeroustech/StreamDL/commit/964bda444f24a3b8d096b1a6cebe547566f904af))
+
+### [3.9.1](https://github.com/dangeroustech/StreamDL/compare/v3.9.0...v3.9.1) (2026-10-26)
+
+
+### 🧪 Tests
+
+* **integration:** send client logs to stdout so notice assertions work ([ee3b457](https://github.com/dangeroustech/StreamDL/commit/ee3b4579859067ca59625e0dfe7cd19b0a6eb073)), closes [#603](https://github.com/dangeroustech/StreamDL/issues/603)
+
+
+### ✍ Chore
+
+* **ci:** bump toolchains for CI and Docker images ([aaa71ea](https://github.com/dangeroustech/StreamDL/commit/aaa71eaf7585bdc7c21787b11e9c12b6e8d2d9e9))
+* **ci:** test latest + previous supported Python and Go ([06d3ae5](https://github.com/dangeroustech/StreamDL/commit/06d3ae50458c5018c1d8e57bfe2d8d06b296b642))
+* deno for yt-dlp, slimmer client image, integration tests in CI ([a475e5b](https://github.com/dangeroustech/StreamDL/commit/a475e5bb7dc0f01a9ff6589a40b5214a68bc4894))
+* **deps:** apply safe Dependabot updates on staging ([d1dcb78](https://github.com/dangeroustech/StreamDL/commit/d1dcb78c55ad8e94477ccb94bb745721d82b569f)), closes [#670](https://github.com/dangeroustech/StreamDL/issues/670) [-#673](https://github.com/dangeroustech/-/issues/673) [#675](https://github.com/dangeroustech/StreamDL/issues/675) [#676](https://github.com/dangeroustech/StreamDL/issues/676) [#678](https://github.com/dangeroustech/StreamDL/issues/678) [-#681](https://github.com/dangeroustech/-/issues/681)
+* **deps:** bump cffi 2.1.1 and grpcio-tools 1.84.0 for Python 3.15 wheels ([9614301](https://github.com/dangeroustech/StreamDL/commit/9614301d1acdf6c01767f2e5e3a660bf2f90803d))
+* **docker:** bump client FFmpeg 8.1 -> 9.0.2 ([6ce8c02](https://github.com/dangeroustech/StreamDL/commit/6ce8c020c4d1ca19cb261508f957e75bf3945340))
+
+## [3.9.0](https://github.com/dangeroustech/StreamDL/compare/v3.8.2...v3.9.0) (2026-10-25)
+
+
+### 🎉 New Features
+
+* parse FFmpeg progress and configurable log destinations ([#603](https://github.com/dangeroustech/StreamDL/issues/603)) ([1fc11cf](https://github.com/dangeroustech/StreamDL/commit/1fc11cfed585b5601d481ecaa3d44472ad4270b6)), closes [#577](https://github.com/dangeroustech/StreamDL/issues/577)
+
+
+### 📚 Documentation
+
+* opt-in Intel /dev/dri passthrough for Quick Sync hosts ([a6f0fd7](https://github.com/dangeroustech/StreamDL/commit/a6f0fd75ff9d548e0893e767bcb1ca975beb4e60)), closes [#610](https://github.com/dangeroustech/StreamDL/issues/610)
+
+
+### ✍ Chore
+
+* **deps:** apply safe Dependabot updates on staging ([#602](https://github.com/dangeroustech/StreamDL/issues/602)) ([44b658b](https://github.com/dangeroustech/StreamDL/commit/44b658be3f5cbf905960990ea74100e80158bf97)), closes [#598](https://github.com/dangeroustech/StreamDL/issues/598)
+* **deps:** apply safe Dependabot updates on staging ([#629](https://github.com/dangeroustech/StreamDL/issues/629)) ([406e731](https://github.com/dangeroustech/StreamDL/commit/406e731f75a424bef80fae20cc284a2d36862d68)), closes [#614](https://github.com/dangeroustech/StreamDL/issues/614)
+* **deps:** apply safe Dependabot updates on staging ([#645](https://github.com/dangeroustech/StreamDL/issues/645)) ([c310dfc](https://github.com/dangeroustech/StreamDL/commit/c310dfc88ba4104c053dac7a5693b1c06d18ff88))
+
+
+### 🐛 Bug Fixes
+
+* **deps:** patch open security alerts on staging ([82928f7](https://github.com/dangeroustech/StreamDL/commit/82928f7688f5ae78c14d467ae337af4a036b715b))
+* handle class-shaped streamlink _PERCENT_RE override ([c79ba80](https://github.com/dangeroustech/StreamDL/commit/c79ba806c05d763c25a9974941e6739300499ee8))
+* unwrap yt-dlp/streamlink urllib3 _PERCENT_RE override clash ([4d97e0c](https://github.com/dangeroustech/StreamDL/commit/4d97e0cf2691f2ff3e8d836289edbf2073e85550))
+
 ### [3.8.2](https://github.com/dangeroustech/StreamDL/compare/v3.8.1...v3.8.2) (2026-07-15)
 
 

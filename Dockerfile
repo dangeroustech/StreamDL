@@ -1,7 +1,7 @@
-FROM mwader/static-ffmpeg:9.0.2-1 AS ffmpeg
+FROM mwader/static-ffmpeg:9.1-1 AS ffmpeg
 
 # JS runtime for yt-dlp's YouTube challenge solving (yt-dlp-ejs)
-FROM denoland/deno:bin-2.9.8 AS deno
+FROM denoland/deno:bin-2.9.9 AS deno
 
 # Builds the venv; uv stays out of the final image
 FROM python:3.14-slim-trixie AS build
@@ -21,6 +21,13 @@ RUN uv sync --frozen --no-dev --no-install-project --no-editable --no-cache
 
 COPY streamdl ./streamdl
 RUN uv sync --frozen --no-dev --no-editable --no-cache
+
+# A release must install the version advertised by its Docker tag.
+ARG RELEASE_TAG
+RUN if [ -n "$RELEASE_TAG" ]; then \
+      installed=$(.venv/bin/python -c 'from importlib.metadata import version; print(version("streamdl"))') && \
+      echo "Checking StreamDL $installed against $RELEASE_TAG" && test "v$installed" = "$RELEASE_TAG"; \
+    fi
 
 FROM python:3.14-slim-trixie
 
