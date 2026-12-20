@@ -24,6 +24,9 @@ CONFIG = """- site: twitch.tv
     - name: other
       vod: true
 """
+CLEAN_CONFIG = CONFIG.replace(
+    "vod_limit: 3", "vod_limit: 3\n      vod_clean_filenames: true"
+)
 
 
 def request(rt, channel="teampgp"):
@@ -102,6 +105,73 @@ async def test_retry_only_missing_vods_once(
         assert not db.redownload_requested("twitch.tv", "teampgp")
         assert len(rt.resolver.stream_calls) == 1
         assert len(ffmpeg_runs(ffmpeg_log)) == 1
+    await sched.shutdown()
+
+
+async def test_clean_filenames_reload_and_recognize_existing_vods(
+    make_runtime, tmp_path
+):
+    rt = make_runtime()
+    sched = setup(rt)
+    title = "We're live"
+    first = VodInfo("v1", title)
+    second = VodInfo("v2", title)
+    rt.resolver.vod_lists = [[first], [], [first, second], [], [first, second], []]
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    archive = tmp_path / "out"
+    original = archive / "teampgp_vod_v1_We're live.mp4"
+    assert original.is_file()
+
+    rt.settings.config_path.write_text(CLEAN_CONFIG)
+    assert request(rt) == 0
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    assert set(archive.iterdir()) == {
+        original,
+        archive / "teampgp_vod_v2_Were_live.mp4",
+    }
+    assert len(rt.resolver.stream_calls) == 2
+
+    original.unlink()
+    assert request(rt) == 0
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    assert (archive / "teampgp_vod_v1_Were_live.mp4").is_file()
+    assert len(rt.resolver.stream_calls) == 3
+    await sched.shutdown()
+
+
+@pytest.mark.parametrize("initial_clean", [False, True])
+async def test_failed_vod_retry_reuses_partial_across_filename_change(
+    make_runtime, tmp_path, monkeypatch, initial_clean
+):
+    rt = make_runtime()
+    sched = setup(rt)
+    vod = VodInfo("v1", "We're live")
+    rt.resolver.vod_lists = [[vod], [], [vod], [], [vod], []]
+    monkeypatch.setenv("FAKE_FFMPEG_EXITS", "1,0,0")
+    rt.settings.config_path.write_text(CLEAN_CONFIG if initial_clean else CONFIG)
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    partial = tmp_path / "dl"
+    assert list(partial.iterdir()) == [partial / "teampgp_vod_v1.part.mp4"]
+    assert not recorder.existing_vod_ids(rt.settings, "teampgp")
+    unrelated = partial / "teampgp_vod_v10_We're live.mp4"
+    unrelated.write_bytes(b"other VOD")
+
+    rt.settings.config_path.write_text(CONFIG if initial_clean else CLEAN_CONFIG)
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    assert list(partial.iterdir()) == [unrelated]
+    assert unrelated.read_bytes() == b"other VOD"
+    name = "We're live" if initial_clean else "Were_live"
+    completed = tmp_path / "out" / f"teampgp_vod_v1_{name}.mp4"
+    completed.unlink()
+    assert request(rt) == 0
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    assert completed.is_file()
     await sched.shutdown()
 
 
@@ -194,7 +264,9 @@ async def test_aliases_and_non_file_entries_do_not_hide_missing_vod(
     await sched.shutdown()
 
 
-@pytest.mark.parametrize("when", ["resolving", "downloading", "publishing"])
+@pytest.mark.parametrize(
+    "when", ["resolving", "downloading", "publishing", "old_name", "replaced"]
+)
 async def test_recovery_preserves_concurrent_restore(
     make_runtime, tmp_path, monkeypatch, ffmpeg_log, when
 ):
@@ -226,9 +298,18 @@ async def test_recovery_preserves_concurrent_restore(
 
         monkeypatch.setattr(recorder, "run_ffmpeg", download)
     else:
+        if when == "old_name":
+            rt.settings.config_path.write_text(CLEAN_CONFIG)
+            rt.resolver.vod_lists = [[VodInfo("v1", "We're live")], []]
+            restored = tmp_path / "out" / "teampgp_vod_v1_We're live.mp4"
         link = recorder.os.link
 
         def publish(source, destination):
+            if when == "replaced":
+                link(source, destination)
+                restored.unlink()
+                restored.write_bytes(b"restored")
+                return
             restored.write_bytes(b"restored")
             link(source, destination)
 

@@ -63,6 +63,7 @@ class Channel(_Model):
     live: bool | None = None
     vod: bool = False
     vod_limit: int = 0
+    vod_clean_filenames: bool = False
 
     @property
     def check_live(self) -> bool:

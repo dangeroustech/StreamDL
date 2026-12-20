@@ -14,6 +14,7 @@ def test_vod_fields():
     quality: best
     vod: true
     vod_limit: 5
+    vod_clean_filenames: true
 - site: twitch.tv
   channels:
   - name: liveuser
@@ -24,10 +25,12 @@ def test_vod_fields():
     assert vod.vod is True
     assert vod.vod_limit == 5
     assert vod.effective_vod_limit == 5
+    assert vod.vod_clean_filenames is True
     live = sites[1].channels[0]
     assert live.vod is False
     assert live.vod_limit == 0
     assert live.effective_vod_limit == 10
+    assert live.vod_clean_filenames is False
 
 
 def test_post_script():

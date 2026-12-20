@@ -11,7 +11,7 @@ import shutil
 import signal
 import sqlite3
 import tempfile
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -695,8 +695,11 @@ async def _wait_for_live(
 
 def existing_vod_ids(settings: Settings, user: str) -> set[str]:
     """Find Twitch MP4s by channel and ID, even if the title has changed."""
+    return {vod_id for vod_id, _ in _vod_files(settings, user)}
+
+
+def _vod_files(settings: Settings, user: str) -> Iterator[tuple[str, os.DirEntry[str]]]:
     prefix = f"{user}_vod_".lower()
-    found = set()
     for root in {settings.vod_out_dir, settings.vod_move_dir}:
         directory = os.path.join(root, user) if settings.subfolder else root
         try:
@@ -715,8 +718,9 @@ def existing_vod_ids(settings: Settings, user: str) -> set[str]:
                     and name.endswith(".mp4")
                     and entry.is_file()
                 ):
-                    found.add(name[len(prefix) : -4].partition("_")[0])
-    return found
+                    vod_id = name[len(prefix) : -4].partition("_")[0]
+                    if not vod_id.endswith(".part"):
+                        yield vod_id, entry
 
 
 async def record_vod(
@@ -727,6 +731,8 @@ async def record_vod(
     url: str,
     post_script: str,
     db: VodDB,
+    *,
+    clean_filename: bool = False,
 ) -> None:
     """Download one VOD with stream copy and record the outcome in the database.
 
@@ -743,7 +749,17 @@ async def record_vod(
     )
     writer = FfmpegLogWriter(key, rt.progress)
     try:
-        await _record_vod(rt, user, site, vod, url, post_script, db, writer)
+        await _record_vod(
+            rt,
+            user,
+            site,
+            vod,
+            url,
+            post_script,
+            db,
+            writer,
+            clean_filename=clean_filename,
+        )
     finally:
         rt.active_vods.discard(vod.id)
         rt.progress.end(key)
@@ -758,14 +774,13 @@ async def _record_vod(
     post_script: str,
     db: VodDB,
     writer: FfmpegLogWriter,
+    *,
+    clean_filename: bool,
 ) -> None:
     s = rt.settings
-    title = sanitize_filename(vod.title)
-    filename = (
-        f"{user}_vod_{filename_safe_id(vod.id)}"
-        + (f"_{title}" if title else "")
-        + ".mp4"
-    )
+    title = sanitize_filename(vod.title, clean=clean_filename)
+    stem = f"{user}_vod_{filename_safe_id(vod.id)}"
+    filename = stem + (f"_{title}" if title else "") + ".mp4"
     recovery = db.status(vod.id) == "recovering"
     try:
         if recovery and await asyncio.to_thread(_vod_present, s, user, vod.id):
@@ -785,7 +800,9 @@ async def _record_vod(
                         prefix=".streamdl-", dir=out_dir, ignore_cleanup_errors=True
                     )
                 )
-            out_path = os.path.join(out_dir, filename)
+            # A retry must reuse its partial even after a title or config change.
+            # Only a successful download gets the title-bearing filename.
+            out_path = os.path.join(out_dir, f"{stem}.part.mp4")
             if await _download_vod(rt, user, vod, url, db, writer, out_path):
                 await _run_to_completion(
                     _finish_vod(
@@ -805,8 +822,15 @@ async def _record_vod(
         mark_vod_failed(db, vod.id)
 
 
-def _vod_present(settings: Settings, user: str, vod_id: str) -> bool:
-    return vod_id.lower() in existing_vod_ids(settings, user)
+def _vod_present(
+    settings: Settings, user: str, vod_id: str, *, exclude: os.stat_result | None = None
+) -> bool:
+    target = vod_id.lower()
+    return any(
+        found == target
+        and (exclude is None or not os.path.samestat(entry.stat(), exclude))
+        for found, entry in _vod_files(settings, user)
+    )
 
 
 async def _download_vod(
@@ -862,6 +886,14 @@ def _publish_recovery(
             if os.path.isfile(destination):
                 return False
             raise
+        # The link guards this path only. A user may have restored the same
+        # VOD under its previous title or spelling during publication.
+        published = os.stat(staged)
+        if _vod_present(settings, user, vod_id, exclude=published):
+            with contextlib.suppress(FileNotFoundError):
+                if os.path.samestat(os.lstat(destination), published):
+                    os.unlink(destination)
+            return False
     return True
 
 
