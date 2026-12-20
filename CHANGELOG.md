@@ -1,3 +1,10 @@
+### [4.1.5](https://github.com/dangeroustech/StreamDL/compare/v4.1.4...v4.1.5) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **status:** let R recheck channels and reset the countdown ([3fe6ead](https://github.com/dangeroustech/StreamDL/commit/3fe6ead42b29ef392cd819d79f347586f02ed229))
+
 ### [4.1.4](https://github.com/dangeroustech/StreamDL/compare/v4.1.3...v4.1.4) (2026-12-20)
 
 
