@@ -1,3 +1,11 @@
+### [4.1.4](https://github.com/dangeroustech/StreamDL/compare/v4.1.3...v4.1.4) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **vod:** allow removing quotes and spaces from filenames per channel ([4eab2cd](https://github.com/dangeroustech/StreamDL/commit/4eab2cd076e0b2567baf3ccdd1a82b1a25db544c))
+* **vod:** reuse unfinished downloads and protect restored filenames ([09bd72d](https://github.com/dangeroustech/StreamDL/commit/09bd72d8b56cd7ff976f160a71665d7e843caf93))
+
 ### [4.1.3](https://github.com/dangeroustech/StreamDL/compare/v4.1.2...v4.1.3) (2026-12-19)
 
 
