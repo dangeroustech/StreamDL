@@ -33,6 +33,7 @@ class Scheduler:
     def __init__(self, rt: Runtime, config: ConfigLoader) -> None:
         self.rt = rt
         self.config = config
+        self.recheck_requested = asyncio.Event()
         self._recordings: set[asyncio.Task[None]] = set()
         self._vod_db: VodDB | None = None
 
@@ -49,20 +50,37 @@ class Scheduler:
         loop = asyncio.get_running_loop()
         try:
             while not stop.is_set():
+                # One pass handles all requests received before it starts.
+                # A request made during this pass queues one follow-up.
+                self.recheck_requested.clear()
                 started = loop.time()
                 if not await self._run_round_until(stop):
                     break
                 deadline = started + self.rt.settings.tick_seconds
-                self.rt.progress.next_check_at = deadline
-                delay = max(0.0, deadline - loop.time())
-                try:
-                    await asyncio.wait_for(stop.wait(), delay)
-                except TimeoutError:
-                    pass
-                finally:
-                    self.rt.progress.next_check_at = None
+                if self.recheck_requested.is_set() or deadline <= loop.time():
+                    continue
+                await self._wait_for_tick(stop, deadline)
         finally:
             await self.shutdown()
+
+    async def _wait_for_tick(self, stop: asyncio.Event, deadline: float) -> None:
+        """Wake on a manual check, shutdown or the normal tick, whichever comes first."""
+        self.rt.progress.next_check_at = deadline
+        try:
+            async with asyncio.TaskGroup() as group:
+                waiters = (
+                    group.create_task(stop.wait()),
+                    group.create_task(self.recheck_requested.wait()),
+                )
+                _, pending = await asyncio.wait(
+                    waiters,
+                    timeout=max(0, deadline - asyncio.get_running_loop().time()),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in pending:
+                    task.cancel()
+        finally:
+            self.rt.progress.next_check_at = None
 
     async def _run_round_until(self, stop: asyncio.Event) -> bool:
         """Run one round; return False if stop was set before it finished."""

@@ -140,7 +140,7 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
         help="show active downloads on the running local instance",
         description=(
             "Show live and VOD downloads on the running local instance. "
-            "Refresh every second in a terminal until Ctrl+C. "
+            "Refresh every second in a terminal. Press R to recheck channels or Ctrl+C to exit. "
             "Piped or redirected output prints once."
         ),
         allow_abbrev=False,
@@ -273,7 +273,7 @@ async def run(settings: Settings, config: ConfigLoader) -> int:
         resolver=LibraryResolver(twitch_token=settings.twitch.oauth_token),
     )
     scheduler = Scheduler(rt, config)
-    web = WebServer(create_app(rt.progress))
+    web = WebServer(create_app(rt.progress, recheck=scheduler.recheck_requested))
     stop = asyncio.Event()
     _install_signal_handlers(stop)
     web_task = asyncio.create_task(_serve_web(web, stop), name="web")
