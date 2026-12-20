@@ -13,6 +13,7 @@ import pytest
 
 from streamdl import cli
 from streamdl.cli import _signal_handler, build_parser, main
+from streamdl.status import _fetch_status, _request_recheck
 
 
 def test_flags_accept_single_and_double_dashes():
@@ -197,13 +198,22 @@ def test_runs_serves_health_and_status_and_stops_on_sigterm(tmp_path, capsys):
         assert _get("http://127.0.0.1:8080/health", 20) == "OK"
         assert main(["status", "--once"]) == 0
         assert capsys.readouterr().out == "No active downloads.\n"
+        _request_recheck()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            snapshot = _fetch_status()
+            if not snapshot.recheck_pending and snapshot.next_check_seconds is not None:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail("Manual check never finished")
         proc.send_signal(signal.SIGTERM)
         output, _ = proc.communicate(timeout=15)
     finally:
         if proc.poll() is None:
             proc.kill()
     assert proc.returncode == 0, output
-    assert "Running StreamDL at" in output
+    assert output.count("Running StreamDL at") == 2
     assert "StreamDL stopped" in output
 
 

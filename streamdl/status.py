@@ -1,14 +1,16 @@
-"""Read-only terminal display for the running local StreamDL instance."""
+"""Terminal dashboard for the running local StreamDL instance."""
 
 from __future__ import annotations
 
 import os
+import select
 import shutil
 import sys
 import textwrap
 import time
 import unicodedata
-from contextlib import closing, suppress
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, suppress
 from http.client import HTTPConnection, HTTPException
 
 from .progress import Activity, DownloadKind, format_bytes, format_duration_short
@@ -23,6 +25,53 @@ def _fetch_status() -> StatusSnapshot:
         if response.status != 200:
             raise HTTPException()
         return StatusSnapshot.model_validate_json(response.read(1024 * 1024))
+
+
+def _request_recheck() -> None:
+    with closing(HTTPConnection("127.0.0.1", DEFAULT_PORT, timeout=3)) as conn:
+        conn.request("POST", "/recheck", headers={"X-StreamDL-Action": "recheck"})
+        if conn.getresponse().status != 202:
+            raise HTTPException()
+
+
+@contextmanager
+def _keyboard(enabled: bool) -> Iterator[int | None]:
+    """Read single keys without echo, retaining Ctrl+C and restoring the terminal."""
+    if not enabled or os.name != "posix" or not sys.stdin or not sys.stdin.isatty():
+        yield None
+        return
+
+    import termios
+    import tty
+
+    try:
+        fd = sys.stdin.fileno()
+        previous = tty.setcbreak(fd)
+    except OSError, termios.error:
+        yield None
+        return
+    try:
+        yield fd
+    finally:
+        with suppress(termios.error):
+            termios.tcsetattr(fd, termios.TCSADRAIN, previous)
+
+
+def _wait_for_key(fd: int | None) -> bool:
+    """Wait up to one refresh interval, ignoring unrelated keys and pasted text."""
+    if fd is None:
+        time.sleep(1)
+        return False
+    deadline = time.monotonic() + 1
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not select.select([fd], [], [], remaining)[0]:
+            break
+        keys = os.read(fd, 4096)
+        if not keys:
+            raise EOFError
+        if keys.lower() == b"r":
+            return True
+    return False
 
 
 def _progress(row: StatusRow) -> str:
@@ -151,16 +200,20 @@ def render_dashboard(
     color: bool = True,
     activity: Activity | None = None,
     next_check_seconds: int | None = None,
+    interactive: bool = False,
+    notice: str = "",
 ) -> str:
     """Render a live terminal frame. Keep the script-friendly snapshot separate."""
 
     def paint(text: str, style: str) -> str:
         return f"\033[{style}m{text}\033[0m" if color else text
 
-    title = "StreamDL"
-    hint = "Ctrl+C to exit"
-    if columns >= 40:
-        title += "  /  Downloads"
+    hint = "[R] Recheck   Ctrl+C to exit" if interactive else "Ctrl+C to exit"
+    title = "StreamDL  /  Downloads"
+    if columns < max(40, len(title) + len(hint) + 1):
+        title = "StreamDL"
+    if interactive and columns < len(title) + len(hint) + 1:
+        hint = "R recheck  ^C exit" if columns >= 27 else "R recheck"
     heading = paint(title, "1;36")
     if columns >= len(title) + len(hint) + 1:
         heading += paint(hint.rjust(columns - len(title)), "2")
@@ -181,8 +234,10 @@ def render_dashboard(
     elif next_check_seconds is not None:
         wait = f"Next check in {format_duration_short(next_check_seconds)}"
         lines.append(paint(textwrap.fill(wait, width=max(1, columns)), "2"))
+    if notice:
+        lines.append(paint(textwrap.fill(notice, width=max(1, columns)), "33"))
     if not downloads:
-        if not activity and next_check_seconds is None:
+        if not activity and next_check_seconds is None and not notice:
             lines.append("No active downloads.")
         return "\n".join(lines)
     if lines[-1]:
@@ -238,51 +293,71 @@ def render_dashboard(
 def show_status(*, once: bool) -> int:
     terminal = sys.stdout.isatty()
     refresh = terminal and not once
-    color = not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
     try:
-        while True:
-            try:
-                snapshot = _fetch_status()
-            except OSError, HTTPException, ValueError:
-                print(
-                    "Cannot read StreamDL status. Is StreamDL running locally?",
-                    file=sys.stderr,
-                )
-                return 1
-            if not refresh:
-                columns = shutil.get_terminal_size().columns if terminal else None
-                print(
-                    render_status(
-                        snapshot.downloads, columns, activity=snapshot.activity
-                    ),
-                    flush=True,
-                )
-                return 0
-            columns = shutil.get_terminal_size().columns
-            frame = render_dashboard(
-                snapshot.downloads,
-                columns,
-                color=color,
-                activity=snapshot.activity,
-                next_check_seconds=snapshot.next_check_seconds,
-            )
-            if not frame.isascii():
-                try:
-                    frame.encode(sys.stdout.encoding or "utf-8")
-                except UnicodeEncodeError:
-                    frame = (
-                        render_status(
-                            snapshot.downloads, columns, activity=snapshot.activity
-                        )
-                        .encode("ascii", "replace")
-                        .decode()
-                    )
-            print("\x1b[H\x1b[2J" + frame, flush=True)
-            time.sleep(1)
-    except KeyboardInterrupt:
+        with _keyboard(refresh) as fd:
+            return _display(terminal, refresh, fd)
+    except KeyboardInterrupt, EOFError:
         return 0
     except BrokenPipeError:
         # Don't let interpreter shutdown retry a failed flush (e.g. status | head).
         with suppress(BrokenPipeError):
             sys.stdout.close()
         return 0
+
+
+def _display(terminal: bool, refresh: bool, fd: int | None) -> int:
+    color = not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+    notice = ""
+    while True:
+        try:
+            snapshot = _fetch_status()
+        except OSError, HTTPException, ValueError:
+            print(
+                "Cannot read StreamDL status. Is StreamDL running locally?",
+                file=sys.stderr,
+            )
+            return 1
+        if not refresh:
+            columns = shutil.get_terminal_size().columns if terminal else None
+            print(
+                render_status(snapshot.downloads, columns, activity=snapshot.activity),
+                flush=True,
+            )
+            return 0
+        columns = shutil.get_terminal_size().columns
+        if snapshot.recheck_pending:
+            notice = "Recheck queued"
+        frame = render_dashboard(
+            snapshot.downloads,
+            columns,
+            color=color,
+            activity=snapshot.activity,
+            next_check_seconds=(
+                None if snapshot.recheck_pending else snapshot.next_check_seconds
+            ),
+            interactive=fd is not None,
+            notice=notice,
+        )
+        if not frame.isascii():
+            try:
+                frame.encode(sys.stdout.encoding or "utf-8")
+            except UnicodeEncodeError:
+                frame = (
+                    render_status(
+                        snapshot.downloads, columns, activity=snapshot.activity
+                    )
+                    .encode("ascii", "replace")
+                    .decode()
+                )
+                if fd is not None:
+                    frame += "\n[R] Recheck   Ctrl+C to exit"
+                if notice:
+                    frame += "\n" + notice
+        print("\x1b[H\x1b[2J" + frame, flush=True)
+        notice = ""
+        if _wait_for_key(fd) and not snapshot.recheck_pending:
+            try:
+                _request_recheck()
+                notice = "Recheck requested"
+            except OSError, HTTPException:
+                notice = "Recheck failed. Press R to retry."

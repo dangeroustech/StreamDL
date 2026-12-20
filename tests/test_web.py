@@ -84,6 +84,30 @@ def test_status_only_accepts_direct_local_requests(monkeypatch):
     assert local.get("/status").json() == []
 
 
+def test_recheck_only_accepts_explicit_local_posts():
+    event = asyncio.Event()
+    app = create_app(ProgressStore(), recheck=event)
+    base = "http://127.0.0.1:8080"
+    local = TestClient(app, base_url=base, client=("127.0.0.1", 1234))
+    remote = TestClient(app, base_url=base, client=("192.0.2.1", 1234))
+    action = {"X-StreamDL-Action": "recheck"}
+    assert local.get("/recheck", headers=action).status_code == 405
+    assert remote.post("/recheck", headers=action).status_code == 404
+    assert local.post("/recheck").status_code == 404
+    for header in [
+        {"Origin": "https://example.org"},
+        {"Host": "example.org"},
+        {"Forwarded": "for=127.0.0.1"},
+        {"X-Forwarded-For": "127.0.0.1"},
+    ]:
+        assert local.post("/recheck", headers=action | header).status_code == 404
+    assert not event.is_set()
+    assert local.post("/recheck", headers=action).status_code == 202
+    assert event.is_set()
+    assert local.get("/status?activity=true").json()["recheck_pending"] is True
+    assert local.get("/status").json() == []
+
+
 def test_status_returns_only_current_display_fields():
     store = ProgressStore()
     client = TestClient(
@@ -142,6 +166,7 @@ async def test_scheduler_activity_is_opt_in_and_sanitized():
             "downloads": [],
             "activity": {"phase": "queued", "channel": "?", "vod_id": "?"},
             "next_check_seconds": None,
+            "recheck_pending": False,
         }
         assert (
             client.get(url, headers={"Forwarded": "for=127.0.0.1"}).status_code == 404

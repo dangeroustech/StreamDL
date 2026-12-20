@@ -37,6 +37,67 @@ async def test_stops_promptly_while_waiting_for_the_next_round(make_runtime):
     assert rt.progress.next_check_at is None
 
 
+async def test_recheck_reloads_config_and_resets_tick_without_stopping_recordings(
+    make_runtime, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("FAKE_FFMPEG_BLOCK", "1")
+    rt = make_runtime(tick_seconds=3600)
+    rt.resolver.streams = [URLS, Offline("offline")]
+    sched = scheduler(rt, LIVE_CONFIG)
+    stop = asyncio.Event()
+    task = asyncio.create_task(sched.run(stop))
+    try:
+        await wait_for_glob(tmp_path / "dl", "*.mp4.ready")
+        [recording] = sched.recordings
+        old_deadline = rt.progress.next_check_at
+        assert old_deadline is not None
+        rt.settings.config_path.write_text(LIVE_CONFIG + "  - name: bob\n")
+        loop = asyncio.get_running_loop()
+        requested = loop.time()
+        sched.recheck_requested.set()
+        async with asyncio.timeout(2):
+            while (rt.progress.next_check_at or 0) <= old_deadline:
+                await asyncio.sleep(0)
+        assert requested + 3600 <= rt.progress.next_check_at <= loop.time() + 3600
+        assert [c[1] for c in rt.resolver.stream_calls] == ["alice", "bob"]
+        assert sched.recordings == {recording} and not recording.done()
+        assert not sched.recheck_requested.is_set()
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rechecks_during_a_round_queue_one_followup(make_runtime):
+    rt = make_runtime(tick_seconds=3600)
+    sched = scheduler(rt, LIVE_CONFIG)
+    started, release, stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class Blocking(FakeResolver):
+        async def stream(self, site, user, quality):
+            self.stream_calls.append(user)
+            started.set()
+            await release.wait()
+            raise Offline("offline")
+
+    rt.resolver = Blocking()
+    task = asyncio.create_task(sched.run(stop))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        for _ in range(5):
+            sched.recheck_requested.set()
+            await asyncio.sleep(0)
+        assert rt.resolver.stream_calls == ["alice"]
+        release.set()
+        async with asyncio.timeout(2):
+            while rt.progress.next_check_at is None:
+                await asyncio.sleep(0)
+        assert rt.resolver.stream_calls == ["alice", "alice"]
+        assert not sched.recheck_requested.is_set()
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 2)
+
+
 async def test_stops_a_round_in_progress(make_runtime):
     started = asyncio.Event()
 
