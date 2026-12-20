@@ -10,7 +10,7 @@ from helpers import ffmpeg_runs
 from streamdl import recorder
 from streamdl.cli import main
 from streamdl.config import ConfigLoader, load_config
-from streamdl.resolver import ResolverError, StreamURLs, VodInfo
+from streamdl.resolver import ResolverError, StreamURLs, VodInfo, VodStillLive
 from streamdl.scheduler import Scheduler
 from streamdl.vod_db import VodDB
 
@@ -59,6 +59,28 @@ def setup(rt):
     rt.active.add("live_only")
     rt.resolver.streams = [StreamURLs("https://example.test/recording")]
     return Scheduler(rt, ConfigLoader(path, load_config(path)))
+
+
+async def test_requested_recovery_waits_for_finished_archive(make_runtime, tmp_path):
+    rt = make_runtime(vod_move_dir=str(tmp_path / "archive"))
+    sched = setup(rt)
+    Path(rt.settings.vod_out_dir).mkdir(exist_ok=True)
+    Path(rt.settings.vod_move_dir).mkdir(exist_ok=True)
+    vods = [VodInfo("v1", "New title")]
+    rt.resolver.vod_lists = [vods, [], vods, []]
+    rt.resolver.streams.insert(0, VodStillLive())
+    with closing(database(rt)) as db:
+        complete(db, "v1")
+        assert request(rt) == 0
+        await sched.run_round()
+        assert not sched.recordings
+        assert db.redownload_requested("twitch.tv", "teampgp")
+        assert db.status("v1") == "completed"
+        await sched.run_round()
+        await asyncio.gather(*sched.recordings)
+        assert (tmp_path / "archive" / "teampgp_vod_v1_New title.mp4").is_file()
+        assert not db.redownload_requested("twitch.tv", "teampgp")
+    await sched.shutdown()
 
 
 @pytest.mark.parametrize("subfolder", [False, True])

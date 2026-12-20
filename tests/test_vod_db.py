@@ -46,20 +46,29 @@ def test_reopening_database_ignores_existing_triggers(tmp_path):
 
 
 def test_full_lifecycle(db):
+    assert db.can_claim("12345", "testuser", "twitch.tv", STALE)
+    assert db.status("12345") is None
     assert db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
+    assert not db.can_claim("12345", "testuser", "twitch.tv", STALE)
     assert not db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
     db.mark_completed("12345")
+    assert not db.can_claim("12345", "testuser", "twitch.tv", STALE)
     assert not db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
+    assert not db.can_claim("12345", "other", "twitch.tv", STALE, redownload=True)
+    assert db.can_claim("12345", "TestUser", "www.twitch.tv", STALE, redownload=True)
+    assert db.status("12345") == "completed"
 
 
 def test_failed_vod_is_retried(db):
     assert db.claim("12345", "u", "twitch.tv", "Title", STALE)
     db.mark_failed("12345")
+    assert db.can_claim("12345", "u", "twitch.tv", STALE)
     assert db.claim("12345", "u", "twitch.tv", "Title", STALE)
 
 
 def test_stale_download_is_retried(db):
     assert db.claim("12345", "u", "twitch.tv", "Title", STALE)
+    assert db.can_claim("12345", "u", "twitch.tv", 0)
     assert db.claim("12345", "u", "twitch.tv", "Title", 0)
 
 

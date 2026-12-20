@@ -26,18 +26,25 @@ _REQUESTS = """CREATE TABLE IF NOT EXISTS vod_redownload_requests (
     PRIMARY KEY (site, user)
 )"""
 
-# Keep recoveries distinct across failures and crashes so every retry uses
-# the same no-overwrite path, even after the one-shot request is consumed.
+# Use the same eligibility rules before a network lookup and at the atomic
+# claim afterwards. A second daemon may have claimed the VOD in between.
+_ELIGIBLE = """same_channel(downloaded_vods.site, downloaded_vods.user, :site, :user)
+  AND (downloaded_vods.status IN ('failed','recovery_failed')
+    OR (downloaded_vods.status IN ('downloading','recovering') AND downloaded_vods.started_at <= :cutoff)
+    OR (:redownload AND downloaded_vods.status = 'completed'))"""
+# Both statements share only constant SQL. All values are bound by SQLite.
+_CHECK = (
+    "SELECT " + _ELIGIBLE + " FROM downloaded_vods WHERE vod_id=:vod_id"  # nosec B608
+)
+
+# Preserve the recovery state so retries never overwrite an existing file.
 _CLAIM = """INSERT INTO downloaded_vods (vod_id, user, site, title, status, started_at)
-VALUES (?, ?, ?, ?, 'downloading', ?)
+VALUES (:vod_id, :user, :site, :title, 'downloading', :stamp)
 ON CONFLICT(vod_id) DO UPDATE SET
     status=CASE WHEN downloaded_vods.status IN ('completed','recovering','recovery_failed')
                 THEN 'recovering' ELSE 'downloading' END,
     started_at=excluded.started_at
-WHERE same_channel(downloaded_vods.site, downloaded_vods.user, excluded.site, excluded.user)
-  AND (downloaded_vods.status IN ('failed','recovery_failed')
-    OR (downloaded_vods.status IN ('downloading','recovering') AND downloaded_vods.started_at <= ?)
-    OR (? AND downloaded_vods.status = 'completed'))"""
+WHERE """ + _ELIGIBLE  # nosec B608
 
 
 def _channel(site: str, user: str) -> tuple[str, str]:
@@ -109,6 +116,29 @@ class VodDB:
             _channel(site, user),
         )
 
+    def can_claim(
+        self,
+        vod_id: str,
+        user: str,
+        site: str,
+        stale_threshold: float,
+        *,
+        redownload: bool = False,
+    ) -> bool:
+        """Skip known downloads without reserving a potentially live archive."""
+        cutoff = _timestamp(datetime.now(UTC) - timedelta(seconds=stale_threshold))
+        row = self._conn.execute(
+            _CHECK,
+            dict(
+                vod_id=vod_id,
+                user=user,
+                site=site,
+                cutoff=cutoff,
+                redownload=redownload,
+            ),
+        ).fetchone()
+        return row is None or bool(row[0])
+
     def claim(
         self,
         vod_id: str,
@@ -124,7 +154,16 @@ class VodDB:
         stamp = _timestamp(now)
         cutoff = _timestamp(now - timedelta(seconds=stale_threshold))
         cur = self._conn.execute(
-            _CLAIM, (vod_id, user, site, title, stamp, cutoff, redownload)
+            _CLAIM,
+            dict(
+                vod_id=vod_id,
+                user=user,
+                site=site,
+                title=title,
+                stamp=stamp,
+                cutoff=cutoff,
+                redownload=redownload,
+            ),
         )
         return cur.rowcount > 0
 

@@ -13,7 +13,14 @@ from typing import Any
 from .config import Channel, ConfigLoader, Site
 from .progress import Activity, log_active_download_summary
 from .recorder import existing_vod_ids, mark_vod_failed, record_live, record_vod
-from .resolver import RateLimited, ResolverError, StreamURLs, VodInfo
+from .resolver import (
+    RateLimited,
+    ResolverError,
+    StreamURLs,
+    VodInfo,
+    VodStillLive,
+    is_twitch,
+)
 from .runtime import Runtime
 from .vod_db import VodDB
 
@@ -228,6 +235,50 @@ class Scheduler:
                 # The stale re-claim below is for downloads lost to a crash.
                 log.debug("VOD %s is already being downloaded, skipping", vod.id)
                 continue
+            if is_twitch(site.site) and vod.is_live:
+                log.debug(
+                    "Deferring unfinished Twitch VOD %s for %s", vod.id, channel.name
+                )
+                continue
+
+            redownload = retry is not None and vod.id in retry
+            try:
+                eligible = db.can_claim(
+                    vod.id, channel.name, site.site, stale, redownload=redownload
+                )
+            except sqlite3.Error as e:
+                log.error("Error checking VOD %s: %s", vod.id, e)
+                retry = None
+                continue
+            if not eligible:
+                if retry is not None and redownload:
+                    retry.discard(vod.id)
+                    log.warning(
+                        "Could not reclaim VOD %s for %s. Check its owner and status.",
+                        vod.id,
+                        channel.name,
+                    )
+                log.debug("VOD %s already completed or in progress, skipping", vod.id)
+                continue
+
+            # Resolve before claiming. Twitch can list an archive while it is
+            # still being written, even without a live flag on the list entry.
+            rt.progress.activity = Activity("fetching", channel.name, vod.id)
+            urls = None
+            try:
+                async with rt.site_lock(site.site):
+                    urls = await rt.resolver.stream(
+                        site.site, vod_stream_user(vod.id), channel.quality
+                    )
+            except VodStillLive:
+                log.debug(
+                    "Deferring unfinished Twitch VOD %s for %s", vod.id, channel.name
+                )
+                await rt.sleep(rt.settings.batch_seconds)
+                continue
+            except ResolverError as e:
+                rt.notices.warn(channel.name, f"Failed to resolve VOD {vod.id}: {e}")
+
             try:
                 claimed = db.claim(
                     vod.id,
@@ -235,38 +286,25 @@ class Scheduler:
                     site.site,
                     vod.title,
                     stale,
-                    redownload=retry is not None and vod.id in retry,
+                    redownload=redownload,
                 )
             except sqlite3.Error as e:
                 log.error("Error claiming VOD %s: %s", vod.id, e)
                 retry = None  # Keep any request for a later round.
-                continue
-            if retry is not None and vod.id in retry:
+                claimed = False
+            if retry is not None:
                 retry.discard(vod.id)
-                if not claimed:
-                    log.warning(
-                        "Could not reclaim VOD %s for %s. Check its owner and status.",
-                        vod.id,
-                        channel.name,
-                    )
+            if claimed and urls is not None:
+                rt.progress.activity = Activity("queued", channel.name, vod.id)
+                log.info(
+                    "VOD to download for %s: %s (%s)", channel.name, vod.title, vod.id
+                )
+            await rt.sleep(rt.settings.batch_seconds)
             if not claimed:
-                log.debug("VOD %s already completed or in progress, skipping", vod.id)
                 continue
-            # Only show a queue entry after SQLite has accepted the claim.
-            rt.progress.activity = Activity("queued", channel.name, vod.id)
-            log.info("VOD to download for %s: %s (%s)", channel.name, vod.title, vod.id)
-            # If shutdown interrupts the lookup, the stale cutoff lets a later run retry it.
-            try:
-                async with rt.site_lock(site.site):
-                    urls = await rt.resolver.stream(
-                        site.site, vod_stream_user(vod.id), channel.quality
-                    )
-            except ResolverError as e:
-                await rt.sleep(rt.settings.batch_seconds)
-                rt.notices.warn(channel.name, f"Failed to resolve VOD {vod.id}: {e}")
+            if urls is None:
                 mark_vod_failed(db, vod.id)
                 continue
-            await rt.sleep(rt.settings.batch_seconds)
             rt.active_vods.add(vod.id)
             self._spawn(
                 record_vod(
@@ -282,7 +320,9 @@ class Scheduler:
                 name=f"vod:{vod.id}",
             )
 
-        if retry is not None:
+        # An explicitly requested, missing archive that is still live needs
+        # another check once it finishes. Unrelated live entries do not block it.
+        if retry is not None and not retry:
             try:
                 db.finish_redownload(site.site, channel.name)
                 log.info("Finished missing VOD check for %s", channel.name)

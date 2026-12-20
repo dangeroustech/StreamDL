@@ -56,6 +56,19 @@ def test_live_between_parts(state):
     ]
 
 
+def test_vod_keeps_downloading_past_estimate():
+    store = ProgressStore()
+    store.start(
+        "vod", channel="bob", kind=DownloadKind.VOD, vod_id="123", total_duration=60
+    )
+    store.update("vod", ProgressSample(duration=70, speed=1, size_bytes=2**20))
+    rows = _rows(store)
+    assert rows[0].percent is None and rows[0].eta is None
+    frame = status.render_dashboard(rows, 100, color=False)
+    assert "Downloading" in frame and "1.0MiB" in frame and "100%" not in frame
+    assert status.render_status(rows).splitlines()[1].split()[-2:] == ["-", "-"]
+
+
 def test_unknown_vod_progress_and_long_channel():
     store = ProgressStore()
     store.start("a", channel="alice" * 15, kind=DownloadKind.VOD, vod_id="12345678")
