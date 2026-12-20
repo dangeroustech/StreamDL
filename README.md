@@ -258,6 +258,8 @@ Set `vod_clean_filenames: true` on a channel to replace whitespace with undersco
 
 StreamDL picks up the change on the next check. It applies to new and restored VODs. Existing files keep their names, and the dashboard and download history keep the original titles.
 
+In-progress downloads use `{user}_vod_{id}.part.mp4`. Retries write to the same file even if the title or naming setting changes. StreamDL adds the title when the download succeeds.
+
 ### Restore missing Twitch VODs
 
 Deleting an MP4 leaves its completed record in the database. To check a channel once for missing recordings, run this in your Compose directory, replacing `teampgp` with the Twitch login.
