@@ -222,6 +222,7 @@ To record a Twitch channel live and download its past broadcasts (VODs), enable 
       live: true
       vod: true
       vod_limit: 5  # Check the 5 most recent VODs (default: 10)
+      # vod_clean_filenames: true
 ```
 
 | Channel settings | What StreamDL checks |
@@ -250,6 +251,12 @@ volumes:
 ```
 
 **Separate output directories:** Use `-vod-out` and `-vod-move` to send VODs to a different location than live streams. If not set, VODs use the same `-out` and `-move` directories.
+
+### VOD filenames
+
+Set `vod_clean_filenames: true` on a channel to replace whitespace with underscores and remove straight and curly quotes, including apostrophes. For example, `We're live` becomes `day9tv_vod_v123_Were_live.mp4`. The default is `false`.
+
+StreamDL picks up the change on the next check. It applies to new and restored VODs. Existing files keep their names, and the dashboard and download history keep the original titles.
 
 ### Restore missing Twitch VODs
 

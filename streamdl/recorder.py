@@ -727,6 +727,8 @@ async def record_vod(
     url: str,
     post_script: str,
     db: VodDB,
+    *,
+    clean_filename: bool = False,
 ) -> None:
     """Download one VOD with stream copy and record the outcome in the database.
 
@@ -743,7 +745,17 @@ async def record_vod(
     )
     writer = FfmpegLogWriter(key, rt.progress)
     try:
-        await _record_vod(rt, user, site, vod, url, post_script, db, writer)
+        await _record_vod(
+            rt,
+            user,
+            site,
+            vod,
+            url,
+            post_script,
+            db,
+            writer,
+            clean_filename=clean_filename,
+        )
     finally:
         rt.active_vods.discard(vod.id)
         rt.progress.end(key)
@@ -758,9 +770,11 @@ async def _record_vod(
     post_script: str,
     db: VodDB,
     writer: FfmpegLogWriter,
+    *,
+    clean_filename: bool,
 ) -> None:
     s = rt.settings
-    title = sanitize_filename(vod.title)
+    title = sanitize_filename(vod.title, clean=clean_filename)
     filename = (
         f"{user}_vod_{filename_safe_id(vod.id)}"
         + (f"_{title}" if title else "")

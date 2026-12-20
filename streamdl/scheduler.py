@@ -252,7 +252,14 @@ class Scheduler:
             rt.active_vods.add(vod.id)
             self._spawn(
                 record_vod(
-                    rt, channel.name, site.site, vod, urls.video, site.post_script, db
+                    rt,
+                    channel.name,
+                    site.site,
+                    vod,
+                    urls.video,
+                    site.post_script,
+                    db,
+                    clean_filename=channel.vod_clean_filenames,
                 ),
                 name=f"vod:{vod.id}",
             )

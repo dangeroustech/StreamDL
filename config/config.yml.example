@@ -8,6 +8,7 @@
     # live: true    # Uncomment to also record live streams
     vod: true       # VODs only when live is omitted
     vod_limit: 5    # Check the 5 most recent VODs (default: 10)
+    # vod_clean_filenames: true  # Replace spaces with underscores and remove quotes
 - site: mixer.com
   channels:
   - name: ninja

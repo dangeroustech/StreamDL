@@ -105,6 +105,42 @@ async def test_retry_only_missing_vods_once(
     await sched.shutdown()
 
 
+async def test_clean_filenames_reload_and_recognize_existing_vods(
+    make_runtime, tmp_path
+):
+    rt = make_runtime()
+    sched = setup(rt)
+    title = "We're live"
+    first = VodInfo("v1", title)
+    second = VodInfo("v2", title)
+    rt.resolver.vod_lists = [[first], [], [first, second], [], [first, second], []]
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    archive = tmp_path / "out"
+    original = archive / "teampgp_vod_v1_We're live.mp4"
+    assert original.is_file()
+
+    rt.settings.config_path.write_text(
+        CONFIG.replace("vod_limit: 3", "vod_limit: 3\n      vod_clean_filenames: true")
+    )
+    assert request(rt) == 0
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    assert set(archive.iterdir()) == {
+        original,
+        archive / "teampgp_vod_v2_Were_live.mp4",
+    }
+    assert len(rt.resolver.stream_calls) == 2
+
+    original.unlink()
+    assert request(rt) == 0
+    await sched.run_round()
+    await asyncio.gather(*sched.recordings)
+    assert (archive / "teampgp_vod_v1_Were_live.mp4").is_file()
+    assert len(rt.resolver.stream_calls) == 3
+    await sched.shutdown()
+
+
 async def test_request_survives_listing_error_and_restart(make_runtime):
     rt = make_runtime()
     sched = setup(rt)

@@ -163,6 +163,20 @@ def test_sanitize_filename(raw, expected):
     assert sanitize_filename(raw) == expected
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("We're never seeing the sun again", "Were_never_seeing_the_sun_again"),
+        ('“We’re”  on\t"day"\u00a0two', "Were_on_day_two"),
+        ("  Café /  夏__休み  ", "Café_夏_休み"),
+        (" ‘ ’ ' ", ""),
+        ("'" * 100 + "é" * 60, "é" * 50),
+    ],
+)
+def test_clean_vod_filename(raw, expected):
+    assert sanitize_filename(raw, clean=True) == expected
+
+
 def test_sanitize_filename_truncates_to_100_bytes():
     assert sanitize_filename("x" * 150) == "x" * 100
     assert sanitize_filename("é" * 60) == "é" * 50
