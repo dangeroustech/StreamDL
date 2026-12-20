@@ -129,7 +129,7 @@ On TrueNAS / Kubernetes-style apps, map the same device and supplemental groups 
 
 ### Watching downloads
 
-Open the read-only dashboard in the running container. It refreshes every second. Press Ctrl+C to exit while recordings continue.
+Open the dashboard in the running container. It refreshes every second. Press **R** to recheck channels or **Ctrl+C** to exit. Active recordings continue in either case.
 
 ```shell
 docker compose exec streamdl status
@@ -141,11 +141,13 @@ In a TrueNAS app shell, run `status` directly.
 
 The dashboard shows the current channel while **Checking channels** or **Fetching VODs**. **Queued** shows the channel and VOD ID while StreamDL prepares a new download. Between rounds, the dashboard counts down to the next check. StreamDL reloads the config at the start of each round.
 
+Press **R** without Enter to start a new round immediately. If a round is running, **Recheck queued** means one more round will start when it finishes. Repeated requests during that round count as one. The next scheduled check is one full interval from the start of the new round. For example, with a 10-minute interval, a manual check starting at 14:03 moves the next check to 14:13.
+
 The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress bars and estimated time remaining appear when enough information is available.
 
 Live recordings are green, VODs cyan, retries and reconnections yellow, and file joins magenta. Each state also has a text label. Set `NO_COLOR=1` in the environment running the command to disable colour. Piped output and `--once` print a single plain-text snapshot.
 
-The command reads `/status` over the container's loopback interface. No host port needs to be published. Anyone with local access to that interface can see channel names, VOD IDs and progress.
+The dashboard reads `/status` and sends manual checks to `POST /recheck` over the container's loopback interface. No host port needs to be published. Anyone with local access to that interface can see channel names, VOD IDs and progress and request a check.
 
 #### Using just on the Docker host
 
@@ -284,6 +286,8 @@ On the next successful VOD check, StreamDL considers the latest `vod_limit` resu
 If you put an MP4 back while recovery is running, StreamDL keeps your copy and skips the post-script for that VOD. To avoid replacing files, recovery requires hard link support within the completed folder. The in-progress and completed folders can be on different filesystems.
 
 Active downloads continue. Older VODs outside the configured window stay in the history. Watch progress with `just` or `streamdl status`.
+
+To process a queued recovery sooner, open the dashboard and press **R**. Pressing **R** on its own leaves completed VOD history intact.
 
 ## Post-Download Script Hook
 

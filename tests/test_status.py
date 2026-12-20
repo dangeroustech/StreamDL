@@ -1,3 +1,4 @@
+import os
 import sys
 from http.client import HTTPException
 
@@ -117,6 +118,57 @@ def test_terminal_refreshes_until_interrupted(monkeypatch, capsys):
     assert output.out.count("\x1b[2J") == 2
     assert "No active downloads." in output.out and "alice" in output.out
     assert output.err == ""
+
+
+@pytest.mark.parametrize("key", [b"r", b"R"])
+def test_terminal_rechecks_without_enter_and_restores_input(key, monkeypatch, capsys):
+    termios = pytest.importorskip("termios")
+    master, slave = os.openpty()
+    with os.fdopen(master, "wb", buffering=0) as keys, os.fdopen(slave) as terminal:
+        monkeypatch.setattr(sys, "stdin", terminal)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        before = termios.tcgetattr(slave)
+        requests = []
+        frames = 0
+
+        def fetch():
+            nonlocal frames
+            frames += 1
+            if frames == 3:
+                raise KeyboardInterrupt
+            flags = termios.tcgetattr(slave)[3]
+            assert not flags & (termios.ICANON | termios.ECHO)
+            assert flags & termios.ISIG
+            keys.write(key)
+            return StatusSnapshot(downloads=[], recheck_pending=bool(requests))
+
+        monkeypatch.setattr(status, "_fetch_status", fetch)
+        monkeypatch.setattr(status, "_request_recheck", lambda: requests.append(1))
+        assert main(["status"]) == 0
+        assert termios.tcgetattr(slave) == before
+        assert requests == [1]
+        output = capsys.readouterr().out
+        assert "[R] Recheck" in output and "Recheck queued" in output
+
+
+def test_recheck_error_keeps_dashboard_running(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(status, "_fetch_status", lambda: StatusSnapshot(downloads=[]))
+    keys = iter([True, False])
+
+    def wait(_):
+        if next(keys):
+            return True
+        raise KeyboardInterrupt
+
+    def fail():
+        raise HTTPException("secret")
+
+    monkeypatch.setattr(status, "_wait_for_key", wait)
+    monkeypatch.setattr(status, "_request_recheck", fail)
+    assert main(["status"]) == 0
+    output = capsys.readouterr().out
+    assert "Recheck failed" in output and "secret" not in output
 
 
 @pytest.mark.parametrize(

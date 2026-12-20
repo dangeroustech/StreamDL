@@ -1,4 +1,4 @@
-"""HTTP health checks and the local, read-only download snapshot."""
+"""HTTP health checks, local download status and manual channel checks."""
 
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ class StatusSnapshot(BaseModel):
     downloads: list[StatusRow]
     activity: Activity | None = None
     next_check_seconds: int | None = None
+    recheck_pending: bool = False
 
     @field_validator("activity")
     @classmethod
@@ -59,7 +60,23 @@ class StatusSnapshot(BaseModel):
         )
 
 
-def create_app(progress: ProgressStore | None = None) -> FastAPI:
+def _require_local(request: Request) -> None:
+    # Check the socket peer and reject requests through proxies or other hosts.
+    if (
+        request.client is None
+        or request.client.host != "127.0.0.1"
+        or not re.fullmatch(
+            r"127\.0\.0\.1(?::[0-9]+)?", request.headers.get("host", "")
+        )
+        or "forwarded" in request.headers
+        or "x-forwarded-for" in request.headers
+    ):
+        raise HTTPException(status_code=404)
+
+
+def create_app(
+    progress: ProgressStore | None = None, *, recheck: asyncio.Event | None = None
+) -> FastAPI:
     app = FastAPI(title="StreamDL", docs_url=None, redoc_url=None, openapi_url=None)
 
     # v3's Go handler answered any method; GET and HEAD cover health checkers.
@@ -71,15 +88,8 @@ def create_app(progress: ProgressStore | None = None) -> FastAPI:
     async def status(
         request: Request, response: Response, activity: bool = False
     ) -> list[DownloadProgress] | StatusSnapshot:
-        # Check the socket peer and reject requests through proxies or other hosts.
-        if (
-            progress is None
-            or request.client is None
-            or request.client.host != "127.0.0.1"
-            or request.headers.get("host", "").partition(":")[0] != "127.0.0.1"
-            or "forwarded" in request.headers
-            or "x-forwarded-for" in request.headers
-        ):
+        _require_local(request)
+        if progress is None:
             raise HTTPException(status_code=404)
         response.headers["Cache-Control"] = "no-store"
         downloads = progress.snapshot()
@@ -91,12 +101,26 @@ def create_app(progress: ProgressStore | None = None) -> FastAPI:
                 StatusRow.model_validate(row, from_attributes=True) for row in downloads
             ],
             activity=progress.activity,
+            recheck_pending=recheck is not None and recheck.is_set(),
             next_check_seconds=(
                 None
                 if deadline is None
                 else max(0, math.ceil(deadline - asyncio.get_running_loop().time()))
             ),
         )
+
+    @app.post("/recheck", status_code=202)
+    async def request_recheck(request: Request) -> Response:
+        _require_local(request)
+        # A web page must not be able to trigger a check with a form POST.
+        if (
+            recheck is None
+            or "origin" in request.headers
+            or request.headers.get("x-streamdl-action") != "recheck"
+        ):
+            raise HTTPException(status_code=404)
+        recheck.set()
+        return Response(status_code=202)
 
     return app
 
