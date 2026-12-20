@@ -36,8 +36,7 @@ async def test_success_moves_file_and_marks_completed(
     assert db.status("v123") == "completed"
     [run] = ffmpeg_runs(ffmpeg_log)
     assert (
-        run
-        == build_vod_args(URL, str(tmp_path / "dl" / "bob_vod_v123_My Title.mp4"))[1:]
+        run == build_vod_args(URL, str(tmp_path / "dl" / "bob_vod_v123.part.mp4"))[1:]
     )
     assert rt.progress.snapshot() == []
 
@@ -150,7 +149,7 @@ async def test_move_failure_marks_failed(make_runtime, db, monkeypatch, tmp_path
 
     assert db.status("v8") == "failed"
     assert not marker.exists()
-    assert (tmp_path / "dl" / "bob_vod_v8_T.mp4").exists()
+    assert (tmp_path / "dl" / "bob_vod_v8.part.mp4").exists()
 
 
 async def test_cancel_during_move_still_completes_and_runs_the_post_script(

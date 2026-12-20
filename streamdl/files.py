@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 DEFAULT_UMASK = 0o022
 # Path separators, characters Windows/SMB reject, and every C0 control char (incl. NUL).
 _UNSAFE = str.maketrans({c: "_" for c in '/\\:*?"<>|' + "".join(map(chr, range(0x20)))})
+_REMOVE_QUOTES = str.maketrans("", "", "'\"‘’“”")
 _RE_OCTAL = re.compile(r"[+-]?[0-7]+")
 _INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
 
@@ -126,8 +127,10 @@ def _fsync_dir(path: str) -> None:
             os.close(fd)
 
 
-def sanitize_filename(name: str) -> str:
-    """Make a VOD title safe for a filename (same rules as v3, max 100 bytes)."""
+def sanitize_filename(name: str, *, clean: bool = False) -> str:
+    """Make a VOD title safe for a filename, keeping the 100-byte limit."""
+    if clean:
+        name = "_".join(name.translate(_REMOVE_QUOTES).split())
     # Lone surrogates (possible in untrusted titles) become "?" and then "_".
     s = name.encode("utf-8", "replace").decode("utf-8").translate(_UNSAFE)
     while "__" in s:
