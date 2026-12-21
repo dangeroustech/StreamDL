@@ -226,7 +226,7 @@ class Scheduler:
             rt.notices.warn(channel.name, f"GetVods failed: {error}")
             return
 
-        retry = await self._missing_vods(db, site, channel, vods)
+        await self._queue_missing_vods(db, site, channel, vods)
         stale = max(2 * rt.settings.tick_seconds, MIN_STALE_SECONDS)
         for vod in vods:
             if vod.id in rt.active_vods:
@@ -241,23 +241,12 @@ class Scheduler:
                 )
                 continue
 
-            redownload = retry is not None and vod.id in retry
             try:
-                eligible = db.can_claim(
-                    vod.id, channel.name, site.site, stale, redownload=redownload
-                )
+                eligible = db.can_claim(vod.id, channel.name, site.site, stale)
             except sqlite3.Error as e:
                 log.error("Error checking VOD %s: %s", vod.id, e)
-                retry = None
                 continue
             if not eligible:
-                if retry is not None and redownload:
-                    retry.discard(vod.id)
-                    log.warning(
-                        "Could not reclaim VOD %s for %s. Check its owner and status.",
-                        vod.id,
-                        channel.name,
-                    )
                 log.debug("VOD %s already completed or in progress, skipping", vod.id)
                 continue
 
@@ -265,6 +254,7 @@ class Scheduler:
             # still being written, even without a live flag on the list entry.
             rt.progress.activity = Activity("fetching", channel.name, vod.id)
             urls = None
+            lookup_error = None
             try:
                 async with rt.site_lock(site.site):
                     urls = await rt.resolver.stream(
@@ -277,33 +267,25 @@ class Scheduler:
                 await rt.sleep(rt.settings.batch_seconds)
                 continue
             except ResolverError as e:
-                rt.notices.warn(channel.name, f"Failed to resolve VOD {vod.id}: {e}")
+                lookup_error = e
 
             try:
-                claimed = db.claim(
-                    vod.id,
-                    channel.name,
-                    site.site,
-                    vod.title,
-                    stale,
-                    redownload=redownload,
-                )
+                claimed = db.claim(vod.id, channel.name, site.site, vod.title, stale)
             except sqlite3.Error as e:
                 log.error("Error claiming VOD %s: %s", vod.id, e)
-                retry = None  # Keep any request for a later round.
                 claimed = False
-            if retry is not None:
-                retry.discard(vod.id)
-            if claimed and urls is not None:
+            if claimed and urls is None:
+                mark_vod_failed(db, vod.id)
+                rt.notices.warn(
+                    channel.name, f"Failed to resolve VOD {vod.id}: {lookup_error}"
+                )
+            elif claimed:
                 rt.progress.activity = Activity("queued", channel.name, vod.id)
                 log.info(
                     "VOD to download for %s: %s (%s)", channel.name, vod.title, vod.id
                 )
             await rt.sleep(rt.settings.batch_seconds)
-            if not claimed:
-                continue
-            if urls is None:
-                mark_vod_failed(db, vod.id)
+            if not claimed or urls is None:
                 continue
             rt.active_vods.add(vod.id)
             self._spawn(
@@ -320,38 +302,28 @@ class Scheduler:
                 name=f"vod:{vod.id}",
             )
 
-        # An explicitly requested, missing archive that is still live needs
-        # another check once it finishes. Unrelated live entries do not block it.
-        if retry is not None and not retry:
-            try:
-                db.finish_redownload(site.site, channel.name)
-                log.info("Finished missing VOD check for %s", channel.name)
-            except sqlite3.Error as e:
-                log.error("Cannot clear VOD request for %s: %s", channel.name, e)
-
-    async def _missing_vods(
+    async def _queue_missing_vods(
         self, db: VodDB, site: Site, channel: Channel, vods: list[VodInfo]
-    ) -> set[str] | None:
-        """None leaves requests untouched. An empty set completes a no-op check."""
+    ) -> None:
         try:
             if not db.redownload_requested(site.site, channel.name):
-                return None
-            # Snapshot completed jobs before yielding to the filesystem scan.
-            # A job that finishes during the scan must not start a second time.
+                return
+            # Exclude jobs that finish during the filesystem scan.
             completed = {
                 v.id
                 for v in vods
                 if v.id not in self.rt.active_vods and db.status(v.id) == "completed"
             }
-            if not completed:
-                return set()
-            present = await asyncio.to_thread(
-                existing_vod_ids, self.rt.settings, channel.name
-            )
-            return {vid for vid in completed if vid.lower() not in present}
+            missing: set[str] = set()
+            if completed:
+                present = await asyncio.to_thread(
+                    existing_vod_ids, self.rt.settings, channel.name
+                )
+                missing = {vid for vid in completed if vid.lower() not in present}
+            if db.queue_missing(site.site, channel.name, missing):
+                log.info("Finished missing VOD check for %s", channel.name)
         except (OSError, sqlite3.Error) as e:
             log.error("Cannot check missing VODs for %s: %s", channel.name, e)
-            return None
 
     def _vod_database(self) -> VodDB | None:
         """Open the VOD database the first time a VOD channel is checked."""

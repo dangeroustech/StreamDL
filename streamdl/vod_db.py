@@ -29,9 +29,8 @@ _REQUESTS = """CREATE TABLE IF NOT EXISTS vod_redownload_requests (
 # Use the same eligibility rules before a network lookup and at the atomic
 # claim afterwards. A second daemon may have claimed the VOD in between.
 _ELIGIBLE = """same_channel(downloaded_vods.site, downloaded_vods.user, :site, :user)
-  AND (downloaded_vods.status IN ('failed','recovery_failed')
-    OR (downloaded_vods.status IN ('downloading','recovering') AND downloaded_vods.started_at <= :cutoff)
-    OR (:redownload AND downloaded_vods.status = 'completed'))"""
+  AND (downloaded_vods.status IN ('failed','recovery_pending','recovery_failed')
+    OR (downloaded_vods.status IN ('downloading','recovering') AND downloaded_vods.started_at <= :cutoff))"""
 # Both statements share only constant SQL. All values are bound by SQLite.
 _CHECK = (
     "SELECT " + _ELIGIBLE + " FROM downloaded_vods WHERE vod_id=:vod_id"  # nosec B608
@@ -41,7 +40,7 @@ _CHECK = (
 _CLAIM = """INSERT INTO downloaded_vods (vod_id, user, site, title, status, started_at)
 VALUES (:vod_id, :user, :site, :title, 'downloading', :stamp)
 ON CONFLICT(vod_id) DO UPDATE SET
-    status=CASE WHEN downloaded_vods.status IN ('completed','recovering','recovery_failed')
+    status=CASE WHEN downloaded_vods.status IN ('recovery_pending','recovering','recovery_failed')
                 THEN 'recovering' ELSE 'downloading' END,
     started_at=excluded.started_at
 WHERE """ + _ELIGIBLE  # nosec B608
@@ -110,11 +109,26 @@ class VodDB:
             is not None
         )
 
-    def finish_redownload(self, site: str, user: str) -> None:
-        self._conn.execute(
-            "DELETE FROM vod_redownload_requests WHERE site=? AND user=?",
-            _channel(site, user),
-        )
+    def queue_missing(self, site: str, user: str, missing: set[str]) -> bool:
+        """Atomically exchange one channel scan for its missing VODs.
+
+        Only the daemon that consumes the request may reopen completed rows.
+        No transaction remains open during filesystem or network lookups.
+        """
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            consumed = self._conn.execute(
+                "DELETE FROM vod_redownload_requests WHERE site=? AND user=?",
+                _channel(site, user),
+            )
+            if not consumed.rowcount:
+                return False
+            self._conn.executemany(
+                "UPDATE downloaded_vods SET status='recovery_pending' "
+                "WHERE vod_id=? AND status='completed' AND same_channel(site,user,?,?)",
+                ((vid, site, user) for vid in missing),
+            )
+            return True
 
     def can_claim(
         self,
@@ -122,8 +136,6 @@ class VodDB:
         user: str,
         site: str,
         stale_threshold: float,
-        *,
-        redownload: bool = False,
     ) -> bool:
         """Skip known downloads without reserving a potentially live archive."""
         cutoff = _timestamp(datetime.now(UTC) - timedelta(seconds=stale_threshold))
@@ -134,7 +146,6 @@ class VodDB:
                 user=user,
                 site=site,
                 cutoff=cutoff,
-                redownload=redownload,
             ),
         ).fetchone()
         return row is None or bool(row[0])
@@ -146,8 +157,6 @@ class VodDB:
         site: str,
         title: str,
         stale_threshold: float,
-        *,
-        redownload: bool = False,
     ) -> bool:
         """Atomically claim a new, failed, stale or explicitly requested VOD."""
         now = datetime.now(UTC)
@@ -162,7 +171,6 @@ class VodDB:
                 title=title,
                 stamp=stamp,
                 cutoff=cutoff,
-                redownload=redownload,
             ),
         )
         return cur.rowcount > 0
