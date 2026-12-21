@@ -1,3 +1,11 @@
+### [4.1.6](https://github.com/dangeroustech/StreamDL/compare/v4.1.5...v4.1.6) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **vod:** defer growing Twitch archives and hide stale progress estimates ([efc6479](https://github.com/dangeroustech/StreamDL/commit/efc6479be4db8c5c3d76e530ec3993de5ab4d9fd))
+* **vod:** queue missing archives once per recovery request ([5f86cf5](https://github.com/dangeroustech/StreamDL/commit/5f86cf5ff9425bf91ee7d621813aa2095550bb97))
+
 ### [4.1.5](https://github.com/dangeroustech/StreamDL/compare/v4.1.4...v4.1.5) (2026-12-20)
 
 

@@ -21,7 +21,7 @@ dependencies = [
   "yt-dlp[default]>=2026.8.19",
 ]
 name = "StreamDL"
-version = "4.1.5"
+version = "4.1.6"
 description = "Monitor and Download Streams from a Variety of Websites"
 readme = "README.md"
 
