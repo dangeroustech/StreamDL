@@ -106,6 +106,20 @@ def test_store_percent_and_eta():
     assert store.get(key) is None
 
 
+def test_active_vod_log_never_rounds_up_to_complete():
+    store = ProgressStore()
+    store.start("vod", channel="alice", kind=DownloadKind.VOD, total_duration=100)
+    store.update("vod", ProgressSample(duration=99.99, speed=2))
+    assert "99.9%" in format_download_progress(store.get("vod"))
+    for duration in (100, 123):
+        store.update("vod", ProgressSample(size_bytes=MIB, duration=duration))
+        p = store.get("vod")
+        assert p.percent is None and p.eta is None
+        assert p.duration == duration and p.size_bytes == MIB
+        line = format_download_progress(p)
+        assert "%" not in line and "eta=" not in line.lower()
+
+
 def test_update_keeps_previous_values_for_zero_fields():
     store = ProgressStore()
     key = progress_key_live("alice")

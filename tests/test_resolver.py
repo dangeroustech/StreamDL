@@ -35,6 +35,7 @@ from streamdl.resolver import (
     ResolverError,
     StreamURLs,
     VodInfo,
+    VodStillLive,
     extract_urls,
     get_stream,
     get_vods,
@@ -241,9 +242,68 @@ def ydl(session):
         yield cls.return_value.__enter__.return_value
 
 
+@pytest.mark.parametrize(
+    "flags, deferred",
+    [
+        ({"is_live": True, "was_live": True}, True),
+        ({"live_status": "is_live"}, True),
+        ({"live_status": "post_live"}, True),
+        ({"live_status": "is_upcoming"}, True),
+        ({"live_status": "was_live", "was_live": True}, False),
+        ({}, False),
+    ],
+)
+def test_listing_distinguishes_growing_and_past_broadcasts(flags, deferred):
+    [vod] = parse_vod_entries([{"id": "v123", **flags}])
+    assert vod.is_live is deferred
+
+
+def test_twitch_archive_waits_for_end_marker(session):
+    url = "https://example.test/media.m3u8?sig=private"
+    session.streams.return_value = {"best": MagicMock(url=url)}
+    response = session.http.get.return_value.__enter__.return_value
+    playlist = [b"#EXTM3U", b"#EXT-X-PLAYLIST-TYPE:EVENT", b"#EXTINF:10,", b"1.ts"]
+    response.iter_lines.return_value = playlist
+    with pytest.raises(VodStillLive):
+        get_stream("www.twitch.tv", "videos/123", "best")
+    session.http.get.assert_called_once_with(
+        url, stream=True, timeout=resolver.HTTP_TIMEOUT
+    )
+    session.http.close.assert_called_once()
+    response.iter_lines.return_value = [*playlist, b"#EXT-X-ENDLIST"]
+    assert get_stream("twitch.tv", "videos/123", "best") == StreamURLs(url)
+
+
+def test_twitch_playlist_errors_are_not_live_or_leaked(session):
+    url = "https://example.test/media.m3u8?sig=private"
+    session.streams.return_value = {"best": MagicMock(url=url)}
+    response = session.http.get.return_value.__enter__.return_value
+    response.iter_lines.return_value = [b"<html>Unavailable</html>"]
+    with pytest.raises(ResolverError, match="Invalid Twitch VOD"):
+        get_stream("twitch.tv", "videos/123", "best")
+    session.http.get.side_effect = PluginError(url)
+    with pytest.raises(ResolverError, match="Could not check") as err:
+        get_stream("twitch.tv", "videos/123", "best")
+    assert "private" not in str(err.value)
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_ytdlp_defers_growing_twitch_vod_even_on_format_retry(ydl, retry):
+    info = {"url": "https://example.test/growing.m3u8", "is_live": True}
+    ydl.extract_info.side_effect = (
+        [DownloadError(FORMAT_UNAVAILABLE)] if retry else []
+    ) + [info]
+    with pytest.raises(VodStillLive):
+        get_stream("twitch.tv", "videos/123", "worst")
+
+
 def test_streamlink_selected_quality(session):
     session.streams.return_value = {"best": MagicMock(url="http://example/best")}
     assert get_stream("twitch.tv", "alice", "best") == StreamURLs("http://example/best")
+    assert get_stream("kick.com", "videos/123", "best") == StreamURLs(
+        "http://example/best"
+    )
+    session.http.get.assert_not_called()
 
 
 def test_empty_quality_means_best(session):

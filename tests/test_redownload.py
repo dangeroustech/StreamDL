@@ -10,7 +10,7 @@ from helpers import ffmpeg_runs
 from streamdl import recorder
 from streamdl.cli import main
 from streamdl.config import ConfigLoader, load_config
-from streamdl.resolver import ResolverError, StreamURLs, VodInfo
+from streamdl.resolver import ResolverError, StreamURLs, VodInfo, VodStillLive
 from streamdl.scheduler import Scheduler
 from streamdl.vod_db import VodDB
 
@@ -59,6 +59,96 @@ def setup(rt):
     rt.active.add("live_only")
     rt.resolver.streams = [StreamURLs("https://example.test/recording")]
     return Scheduler(rt, ConfigLoader(path, load_config(path)))
+
+
+async def test_requested_recovery_waits_for_finished_archive(make_runtime, tmp_path):
+    rt = make_runtime(vod_move_dir=str(tmp_path / "archive"))
+    sched = setup(rt)
+    Path(rt.settings.vod_out_dir).mkdir(exist_ok=True)
+    Path(rt.settings.vod_move_dir).mkdir(exist_ok=True)
+    vods = [VodInfo("v1", "New title")]
+    rt.resolver.vod_lists = [vods, [], vods, []]
+    rt.resolver.streams.insert(0, VodStillLive())
+    with closing(database(rt)) as db:
+        complete(db, "v1")
+        assert request(rt) == 0
+        await sched.run_round()
+        assert not sched.recordings
+        assert not db.redownload_requested("twitch.tv", "teampgp")
+        assert db.status("v1") == "recovery_pending"
+        await sched.run_round()
+        await asyncio.gather(*sched.recordings)
+        assert (tmp_path / "archive" / "teampgp_vod_v1_New title.mp4").is_file()
+        assert not db.redownload_requested("twitch.tv", "teampgp")
+    await sched.shutdown()
+
+
+async def test_deferred_recovery_survives_restart_without_replaying_hooks(
+    make_runtime, tmp_path, monkeypatch, ffmpeg_log
+):
+    rt = make_runtime()
+    sched = setup(rt)
+    (tmp_path / "dl").mkdir()
+    (tmp_path / "out").mkdir()
+    moved = []
+
+    def move_away(self, script, path, *args, **kwargs):
+        moved.append(Path(path).name)
+        Path(path).rename(tmp_path / f"moved-{len(moved)}.mp4")
+
+    monkeypatch.setattr(type(rt), "spawn_post_script", move_away)
+    first, second = VodInfo("v1", "First"), VodInfo("v2", "Second")
+    rt.resolver.vod_lists = [[first, second], []]
+    rt.resolver.streams.insert(0, VodStillLive())
+    with closing(database(rt)) as db:
+        complete(db, "v1")
+        complete(db, "v2")
+        assert request(rt) == 0
+        await sched.run_round()
+        await asyncio.gather(*sched.recordings)
+        await sched.shutdown()
+        assert moved == ["teampgp_vod_v2_Second.mp4"]
+
+        sched = setup(rt)
+        rt.resolver.vod_lists = [[second], [], [first, second], []]
+        await sched.run_round()
+        await asyncio.gather(*sched.recordings)
+        assert len(moved) == 1
+        await sched.run_round()
+        await asyncio.gather(*sched.recordings)
+        assert moved == ["teampgp_vod_v2_Second.mp4", "teampgp_vod_v1_First.mp4"]
+        assert len(ffmpeg_runs(ffmpeg_log)) == 2
+    await sched.shutdown()
+
+
+async def test_late_resolver_failure_cannot_undo_another_daemons_recovery(
+    make_runtime, tmp_path, monkeypatch
+):
+    rt = make_runtime()
+    sched = setup(rt)
+    (tmp_path / "dl").mkdir()
+    (tmp_path / "out").mkdir()
+    listing = [VodInfo("v1", "First")]
+    rt.resolver.vod_lists = [listing, []]
+    other_rt = make_runtime()
+    other = setup(other_rt)
+    other_rt.resolver.vod_lists = [listing, []]
+
+    async def late_failure(*args):
+        await other.run_round()
+        await asyncio.gather(*other.recordings)
+        assert (tmp_path / "out" / "teampgp_vod_v1_First.mp4").is_file()
+        raise ResolverError("late failure")
+
+    monkeypatch.setattr(rt.resolver, "stream", late_failure)
+    with closing(database(rt)) as db:
+        complete(db, "v1")
+        assert request(rt) == 0
+        await sched.run_round()
+        assert db.status("v1") == "completed"
+        assert other_rt.resolver.stream_calls
+    await sched.shutdown()
+    await other.shutdown()
 
 
 @pytest.mark.parametrize("subfolder", [False, True])
@@ -234,11 +324,13 @@ def test_cannot_reclaim_another_channel_or_active_vod(make_runtime):
     rt = make_runtime()
     with closing(database(rt)) as db:
         complete(db, "v1")
-        assert not db.claim("v1", "other", "twitch.tv", "", 600, redownload=True)
-        assert not db.claim("v1", "teampgp", "other.tv", "", 600, redownload=True)
-        assert db.status("v1") == "completed"
-        assert db.claim("v1", "teampgp", "twitch.tv", "", 600, redownload=True)
-        assert not db.claim("v1", "teampgp", "twitch.tv", "", 600, redownload=True)
+        assert db.request_redownload("twitch.tv", "teampgp")
+        assert db.queue_missing("twitch.tv", "teampgp", {"v1"})
+        assert not db.claim("v1", "other", "twitch.tv", "", 600)
+        assert not db.claim("v1", "teampgp", "other.tv", "", 600)
+        assert db.status("v1") == "recovery_pending"
+        assert db.claim("v1", "teampgp", "twitch.tv", "", 600)
+        assert not db.claim("v1", "teampgp", "twitch.tv", "", 600)
 
 
 async def test_aliases_and_non_file_entries_do_not_hide_missing_vod(
@@ -339,7 +431,9 @@ async def test_failed_or_stale_recovery_still_protects_restored_file(
     restored = tmp_path / "out" / "teampgp_vod_v1_First.mp4"
     with closing(database(rt)) as db:
         complete(db, "v1")
-        assert db.claim("v1", "teampgp", "twitch.tv", "First", 600, redownload=True)
+        assert db.request_redownload("twitch.tv", "teampgp")
+        assert db.queue_missing("twitch.tv", "teampgp", {"v1"})
+        assert db.claim("v1", "teampgp", "twitch.tv", "First", 600)
         if failed:
             db.mark_failed("v1")
     with closing(database(rt)) as db:

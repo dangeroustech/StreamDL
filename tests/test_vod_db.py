@@ -46,20 +46,62 @@ def test_reopening_database_ignores_existing_triggers(tmp_path):
 
 
 def test_full_lifecycle(db):
+    assert db.can_claim("12345", "testuser", "twitch.tv", STALE)
+    assert db.status("12345") is None
     assert db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
+    assert not db.can_claim("12345", "testuser", "twitch.tv", STALE)
     assert not db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
     db.mark_completed("12345")
+    assert not db.can_claim("12345", "testuser", "twitch.tv", STALE)
     assert not db.claim("12345", "testuser", "twitch.tv", "Title", STALE)
+    assert db.status("12345") == "completed"
+
+
+def test_only_one_scan_can_queue_matching_completed_vods(db):
+    for vid, user in (("v1", "alice"), ("v2", "bob"), ("v3", "alice")):
+        assert db.claim(vid, user, "twitch.tv", "", STALE)
+        if vid != "v3":
+            db.mark_completed(vid)
+    assert db.request_redownload("twitch.tv", "alice")
+    assert db.queue_missing("www.twitch.tv", "ALICE", {"v1", "v2", "v3"})
+    assert db.status("v1") == "recovery_pending"
+    assert db.status("v2") == "completed"
+    assert db.status("v3") == "downloading"
+    assert db.claim("v1", "alice", "twitch.tv", "", STALE)
+    db.mark_completed("v1")
+    assert not db.queue_missing("twitch.tv", "alice", {"v1"})
+    assert db.status("v1") == "completed"
+
+
+def test_failed_queue_update_keeps_the_scan_request(db):
+    assert db.claim("v1", "alice", "twitch.tv", "", STALE)
+    db.mark_completed("v1")
+    assert db.request_redownload("twitch.tv", "alice")
+
+    def deny_update(action, *args):
+        return (
+            sqlite3.SQLITE_DENY
+            if action == sqlite3.SQLITE_UPDATE
+            else sqlite3.SQLITE_OK
+        )
+
+    db._conn.set_authorizer(deny_update)
+    with pytest.raises(sqlite3.DatabaseError):
+        db.queue_missing("twitch.tv", "alice", {"v1"})
+    assert db.redownload_requested("twitch.tv", "alice")
+    assert db.status("v1") == "completed"
 
 
 def test_failed_vod_is_retried(db):
     assert db.claim("12345", "u", "twitch.tv", "Title", STALE)
     db.mark_failed("12345")
+    assert db.can_claim("12345", "u", "twitch.tv", STALE)
     assert db.claim("12345", "u", "twitch.tv", "Title", STALE)
 
 
 def test_stale_download_is_retried(db):
     assert db.claim("12345", "u", "twitch.tv", "Title", STALE)
+    assert db.can_claim("12345", "u", "twitch.tv", 0)
     assert db.claim("12345", "u", "twitch.tv", "Title", 0)
 
 

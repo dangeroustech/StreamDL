@@ -143,7 +143,7 @@ The dashboard shows the current channel while **Checking channels** or **Fetchin
 
 Press **R** without Enter to start a new round immediately. If a round is running, **Recheck queued** means one more round will start when it finishes. Repeated requests during that round count as one. The next scheduled check is one full interval from the start of the new round. For example, with a 10-minute interval, a manual check starting at 14:03 moves the next check to 14:13.
 
-The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress bars and estimated time remaining appear when enough information is available.
+The summary counts active live recordings and VOD downloads and totals the data recorded by those jobs. Finished downloads drop out of the totals. VOD progress and time remaining use Twitch’s estimated duration. If a download reaches that duration and keeps going, the dashboard shows **Downloading** and continues to update the size and recorded time.
 
 Live recordings are green, VODs cyan, retries and reconnections yellow, and file joins magenta. Each state also has a text label. Set `NO_COLOR=1` in the environment running the command to disable colour. Piped output and `--once` print a single plain-text snapshot.
 
@@ -234,7 +234,9 @@ To record a Twitch channel live and download its past broadcasts (VODs), enable 
 | `live: true` and `vod: true` | Both |
 | `live: false` and `vod: false` | Neither |
 
-Existing configs work unchanged. You can still use separate entries for different live and VOD qualities. The two modes track downloads independently, so a recorded stream can also be saved as a VOD when Twitch publishes it.
+Existing configs work unchanged. You can still use separate entries for different live and VOD qualities. The two modes track downloads independently, so a recorded stream can also be saved as a VOD.
+
+Twitch can list a VOD while the broadcast is still live. StreamDL waits until a check finds the archive finished before downloading it, even on VOD-only channels. Older finished VODs within `vod_limit` can still download in the meantime.
 
 **How it works:**
 - On each tick, StreamDL checks for new VODs using yt-dlp
@@ -282,6 +284,8 @@ The recipe runs the StreamDL CLI inside the active container. Each of these comm
 Use the same config and data directory as the daemon. The channel must have one Twitch entry with `vod: true`. The CLI saves a request in the existing SQLite database. Repeating the command while the request is pending queues no extra work. A restart or a failed Twitch lookup leaves the request pending.
 
 On the next successful VOD check, StreamDL considers the latest `vod_limit` results. It retries completed VODs whose MP4s are missing from both the in-progress and completed folders, including configured channel subfolders. It matches StreamDL filenames by channel and VOD ID, so title changes are fine. A post-script that renames or moves a file elsewhere can make it appear missing. Restored downloads run the usual post-script.
+
+StreamDL saves the missing VOD IDs once per request. If Twitch is still recording one of them, it stays queued across restarts until a check lists it as finished. The same request won't repeat successful recoveries, even if a post-script moves the restored files.
 
 If you put an MP4 back while recovery is running, StreamDL keeps your copy and skips the post-script for that VOD. To avoid replacing files, recovery requires hard link support within the completed folder. The in-progress and completed folders can be on different filesystems.
 
