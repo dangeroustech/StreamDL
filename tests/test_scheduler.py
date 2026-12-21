@@ -12,6 +12,7 @@ from streamdl.resolver import (
     ResolverError,
     StreamURLs,
     VodInfo,
+    VodStillLive,
 )
 from streamdl import scheduler as scheduler_module
 from streamdl.scheduler import Scheduler, vod_stream_user
@@ -268,6 +269,56 @@ async def test_recording_task_failure_is_logged_with_its_name(
 
 
 BOTH_CONFIG = VOD_CONFIG.replace("    vod: true", "    live: true\n    vod: true")
+
+
+@pytest.mark.parametrize("flagged", [True, False])
+async def test_growing_archive_waits_while_older_vod_downloads(
+    make_runtime, tmp_path, flagged
+):
+    rt = make_runtime()
+    rt.active.add("bob")
+    sched = scheduler(rt, BOTH_CONFIG)
+    growing = VodInfo("v1", "New", is_live=flagged)
+    finished = VodInfo("v1", "New")
+    older = VodInfo("v2", "Older")
+    rt.resolver.vod_lists = [[growing, older], [finished, older], [finished, older]]
+    rt.resolver.streams = ([] if flagged else [VodStillLive()]) + [URLS, URLS]
+
+    await sched.run_round()
+    await finish(sched)
+    db = sched._vod_database()
+    assert db.status("v1") is None
+    assert db.status("v2") == "completed"
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["bob_vod_v2_Older.mp4"]
+    assert rt.active == {"bob"}
+    await sched.run_round()
+    await finish(sched)
+    assert db.status("v1") == "completed"
+    await sched.run_round()
+    assert [call[1] for call in rt.resolver.stream_calls] == (
+        ([] if flagged else ["videos/1"]) + ["videos/2", "videos/1"]
+    )
+    await sched.shutdown()
+
+
+async def test_another_daemon_claims_vod_during_lookup(make_runtime, tmp_path):
+    rt = make_runtime()
+    sched = scheduler(rt, VOD_CONFIG)
+    rt.resolver.vod_lists = [[VodInfo("v1", "First")]]
+
+    async def resolve(*args):
+        other = VodDB(str(tmp_path / "data" / "streamdl.db"))
+        try:
+            assert other.claim("v1", "bob", "twitch.tv", "First", 600)
+        finally:
+            other.close()
+        return URLS
+
+    rt.resolver.stream = resolve
+    await sched.run_round()
+    assert not sched.recordings
+    assert sched._vod_database().status("v1") == "downloading"
+    await sched.shutdown()
 
 
 async def test_single_entry_records_live_and_downloads_vod(make_runtime, tmp_path):

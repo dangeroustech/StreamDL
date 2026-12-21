@@ -172,11 +172,13 @@ class ProgressStore:
 def derive_percent_eta(
     elapsed: float, total: float, speed: float
 ) -> tuple[float | None, float | None]:
-    if total <= 0 or elapsed <= 0:
+    # The listed duration is an estimate. Only FFmpeg exiting and the file
+    # being published signal completion, at which point the row disappears.
+    if not 0 < elapsed < total:
         return None, None
-    percent = min(max(elapsed / total * 100, 0.0), 100.0)
+    percent = elapsed / total * 100
     eta = None
-    if speed > 0 and elapsed < total:
+    if speed > 0:
         eta = _finite((total - elapsed) / speed)  # a tiny speed can overflow to inf
     return percent, eta
 
@@ -385,7 +387,7 @@ def format_download_progress(p: DownloadProgress) -> str:
     if p.kind == DownloadKind.VOD and (label := p.title or p.vod_id):
         fields.append(json.dumps(label, ensure_ascii=False))
     if p.percent is not None:
-        fields.append(f"{p.percent:.1f}%")
+        fields.append(f"{min(p.percent, 99.9):.1f}%")
     if p.size_bytes > 0:
         fields.append(f"size={format_bytes(p.size_bytes)}")
     if p.duration > 0:

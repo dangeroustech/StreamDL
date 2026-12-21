@@ -155,6 +155,13 @@ class Offline(ResolverError):
     pass
 
 
+class VodStillLive(ResolverError):
+    """The archive is still growing. Check it again on a later tick."""
+
+    def __init__(self) -> None:
+        super().__init__("Twitch is still recording this VOD")
+
+
 class NotFound(ResolverError):
     pass
 
@@ -184,6 +191,15 @@ class VodInfo:
     title: str = ""
     published_at: str = ""
     duration_seconds: int = 0
+    is_live: bool = False
+
+
+def _still_live(info: dict[str, Any]) -> bool:
+    return info.get("is_live") is True or info.get("live_status") in (
+        "is_live",
+        "is_upcoming",
+        "post_live",
+    )
 
 
 def ytdlp_format(quality: str | None) -> str:
@@ -223,6 +239,7 @@ def parse_vod_entries(entries: Iterable[dict[str, Any] | None]) -> list[VodInfo]
             title=entry.get("title") or "",  # v3 sent None as "" over protobuf
             published_at=entry.get("upload_date") or "",
             duration_seconds=int(entry.get("duration", 0) or 0),
+            is_live=_still_live(entry),
         )
         if vod.id:
             vods.append(vod)
@@ -275,12 +292,37 @@ def get_stream(
     )
     session = Streamlink(options={"http-timeout": HTTP_TIMEOUT})
     try:
-        return _get_stream_streamlink(session, site, user, quality, twitch_token)
+        urls = _get_stream_streamlink(session, site, user, quality, twitch_token)
+        if is_twitch(site) and user.startswith("videos/"):
+            _check_twitch_archive(session, urls.video)
+        return urls
     except NoPluginError:
         log.debug("Streamlink has no plugin for %s; falling back to yt-dlp", site)
     finally:
         session.http.close()
     return _get_stream_ytdlp(site, user, quality)
+
+
+def _check_twitch_archive(session: Streamlink, url: str) -> None:
+    """Flat Twitch listings usually omit live status. Check the selected media
+    playlist, since both growing and finished archives can have type EVENT.
+    """
+    try:
+        with session.http.get(url, stream=True, timeout=HTTP_TIMEOUT) as response:
+            media = ended = False
+            for line in response.iter_lines():
+                if line.startswith(b"#EXTINF:"):
+                    media = True
+                elif line.strip() == b"#EXT-X-ENDLIST":
+                    ended = True
+                if media and ended:
+                    return
+    except PluginError, OSError:
+        # HTTP errors can contain the signed media URL.
+        raise ResolverError("Could not check Twitch VOD playlist") from None
+    if not media:
+        raise ResolverError("Invalid Twitch VOD media playlist")
+    raise VodStillLive()
 
 
 def _get_stream_streamlink(
@@ -366,6 +408,7 @@ def _lookup_error(
 def _get_stream_ytdlp(site: str, user: str, quality: str) -> StreamURLs:
     fmt = ytdlp_format(quality)
     url = f"{site}/{user}"
+    warning = ""
     try:
         with yt_dlp.YoutubeDL({**_YTDLP_PARAMS, "format": fmt}) as ydl:
             log.debug("yt_dlp.extract_info(url=%s)", url)
@@ -384,31 +427,42 @@ def _get_stream_ytdlp(site: str, user: str, quality: str) -> StreamURLs:
         # yt-dlp's own messages, checked first: both can wrap an expected error.
         if "Requested format is not available" in text:
             log.error("DownloadError: %s", _text(e))
-            return _retry_with_default_format(url, user, fmt)
-        if "HTTP Error 429: Too Many Requests " in text:
+            info = _retry_with_default_format(url, user, fmt)
+            warning = f"Requested format '{fmt}' unavailable; using default selection"
+        elif "HTTP Error 429: Too Many Requests " in text:
             log.error("DownloadError: %s", _text(e))
             raise RateLimited() from e
-        message = f"Download error: {_short_error(text)}"
-        raise _lookup_error(e, message, "DownloadError") from e
+        else:
+            message = f"Download error: {_short_error(text)}"
+            raise _lookup_error(e, message, "DownloadError") from e
     except Exception as e:
         log.error("Generic Error: %s", _text(e))
         raise ResolverError(f"Unexpected error: {e}") from e
 
+    if is_twitch(site) and user.startswith("videos/") and _still_live(info or {}):
+        raise VodStillLive()
     video, audio = extract_urls(info or {})
     if not video:
+        if warning:
+            log.error("Fallback format selection returned no URL for %s", user)
+            raise FormatUnavailable(
+                f"Requested format '{fmt}' not available for '{user}'"
+            )
         log.error("No video URL resolved for %s", user)
         raise ResolverError(f"Unable to resolve stream URL for '{user}'")
-    return StreamURLs(video, audio)
+    if warning:
+        log.info("Fallback format selection succeeded for %s", user)
+    return StreamURLs(video, audio, warning)
 
 
-def _retry_with_default_format(url: str, user: str, fmt: str) -> StreamURLs:
+def _retry_with_default_format(url: str, user: str, fmt: str) -> dict[str, Any] | None:
     log.warning(
         "Format %s not available for %s, retrying with default selection", fmt, user
     )
     try:
         with yt_dlp.YoutubeDL(dict(_YTDLP_PARAMS)) as ydl:
             log.debug("yt_dlp.extract_info (fallback) url=%s", url)
-            info = ydl.extract_info(url, download=False)
+            return ydl.extract_info(url, download=False)
     except DownloadError as e:
         message = f"Unable to resolve stream URL for '{user}'"
         context = f"Fallback yt-dlp extraction failed for {user}"
@@ -420,14 +474,6 @@ def _retry_with_default_format(url: str, user: str, fmt: str) -> StreamURLs:
     except Exception as e:
         log.error("Unexpected fallback yt-dlp error for %s: %s", user, _text(e))
         raise ResolverError(f"Unexpected error: {e}") from e
-
-    video, audio = extract_urls(info or {})
-    if not video:
-        log.error("Fallback format selection returned no URL for %s", user)
-        raise FormatUnavailable(f"Requested format '{fmt}' not available for '{user}'")
-    log.info("Fallback format selection succeeded for %s", user)
-    warning = f"Requested format '{fmt}' unavailable; using default selection"
-    return StreamURLs(video, audio, warning)
 
 
 class Resolver(Protocol):
